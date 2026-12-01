@@ -792,6 +792,24 @@ body.resizing .splitter {
   container: pdf-pane / inline-size;
 }
 
+/* "PDF in separate window": the pane is the whole window. */
+.pdf-window {
+  display: flex;
+  height: 100%;
+  background: var(--neutral-10);
+}
+.pdf-window > .splash {
+  flex: 1;
+}
+
+/* Meanwhile the main window's toolbar has the compile button. */
+.toolbar-compile {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0 8px;
+}
+
 /* In a narrow pane the toolbar keeps what matters most: compiling and logs. */
 @container pdf-pane (max-width: 470px) {
   .pdf-pages {

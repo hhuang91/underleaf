@@ -105,6 +105,8 @@ export interface AppSettings {
    */
   trustedRc: Record<string, string>
   windowBounds: WindowBounds | null
+  /** Where the PDF window was last ("PDF in separate window"). */
+  pdfWindowBounds: WindowBounds | null
 }
 
 export type DeepPartial<T> = {

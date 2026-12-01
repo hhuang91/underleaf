@@ -56,7 +56,8 @@ export const CHANNELS = {
     'syncToSource'
   ],
   history: ['list', 'save', 'changes', 'file', 'restore'],
-  assistant: ['models', 'detect', 'check', 'complete', 'proofread', 'cancel', 'setKey', 'keyStatus']
+  assistant: ['models', 'detect', 'check', 'complete', 'proofread', 'cancel', 'setKey', 'keyStatus'],
+  pdfWindow: ['open', 'close']
 } as const
 
 export type ChannelNamespace = keyof typeof CHANNELS
@@ -71,6 +72,12 @@ export const EVENTS = {
   menuCommand: 'event:menu-command',
   flushRequest: 'event:flush-request',
   flushDone: 'event:flush-done',
+  /** Another window changed the settings; carries all of them. */
+  settingsChanged: 'event:settings-changed',
+  /** Renderer -> main: a message for the other window (main window or PDF window). */
+  pdfWindowPost: 'event:pdf-window-post',
+  /** A message from the other window, passed on by the main process. */
+  pdfWindowMessage: 'event:pdf-window-message',
   /** Preload -> main: the path of a file the user dropped on the window. */
   droppedPath: 'event:dropped-path'
 } as const

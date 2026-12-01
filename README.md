@@ -51,6 +51,12 @@ update, and the **History** screen then shows exactly what changed online.
 - **PDF preview** – PDF.js with zoom, fit to width or height, text selection
   and clickable links. A recompile swaps the PDF without flicker and keeps
   your scroll position.
+- **PDF in a separate window** – **Layout → PDF in separate window** moves the
+  PDF to a window of its own, for a second screen, say, and the editor gets
+  the whole main window. That window has the usual toolbar (recompile, logs,
+  download, page and zoom), and both ways of SyncTeX work across the two
+  windows. It opens where it was last time. Close it, or press the button at
+  the right end of its toolbar, to bring the PDF back.
 - **SyncTeX** – double-click the PDF to jump to the source; use the arrow
   button between the panes to jump from the cursor to the PDF.
 - **Logs** – errors and warnings as cards with file and line; click one to go
@@ -320,6 +326,7 @@ src/main/        Electron main process
   files.ts         file operations inside a project
   history.ts       versions of a project, kept in git
   assistant.ts     the writing assistant's requests to the model server
+  pdfWindow.ts     the PDF window, and the messages between it and the main window
   compile/         build mirror, engines, log parser, SyncTeX reader
 src/preload/     the bridge exposed to the UI as window.api
 src/renderer/    React UI (dashboard, editor, PDF viewer)

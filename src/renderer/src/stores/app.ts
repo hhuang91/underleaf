@@ -29,6 +29,7 @@ interface AppState {
 }
 
 let nextToastId = 1
+let followingSettings = false
 
 export const useApp = create<AppState>((set, get) => ({
   ready: false,
@@ -40,6 +41,11 @@ export const useApp = create<AppState>((set, get) => ({
   toasts: [],
 
   async init() {
+    // Changes made in the other window (the PDF window has zoom and compile options).
+    if (!followingSettings) {
+      followingSettings = true
+      window.api.app.onSettingsChanged((settings) => set({ settings }))
+    }
     try {
       const [info, settings] = await Promise.all([window.api.app.info(), window.api.app.getSettings()])
       set({ info, settings, ready: true })

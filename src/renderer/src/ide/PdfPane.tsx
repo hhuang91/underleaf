@@ -4,6 +4,7 @@ import {
   mdiArrowRight,
   mdiChevronDown,
   mdiClose,
+  mdiDockRight,
   mdiDownload,
   mdiFileDocumentOutline,
   mdiLoading,
@@ -14,51 +15,66 @@ import {
 } from '@mdi/js'
 import { Icon } from '../components/Icon'
 import { Dropdown, type MenuEntry } from '../components/Menu'
-import { editor } from '../editor/controller'
 import { cx, MOD } from '../lib/util'
 import { notifyError, useApp, useSettings } from '../stores/app'
 import { useIde } from '../stores/ide'
 import { LogsPane } from './LogsPane'
 import { pdfControl, usePdfUi } from './pdfControl'
+import { syncToPdf, syncToSource } from './pdfLink'
 import { PdfViewer } from './PdfViewer'
 
 const ZOOM_LEVELS = ['0.5', '0.75', '1', '1.25', '1.5', '2', '3', '4']
 
-/** Jump from the cursor position in the editor to the matching place in the PDF. */
-export async function syncToPdf(): Promise<void> {
-  const { projectId, open, setPane } = useIde.getState()
-  const cursor = editor.cursor()
-  if (!projectId || !open || open.kind !== 'text' || !cursor) return
-  try {
-    await editor.flush()
-    const rects = await window.api.compile.syncToPdf(projectId, open.path, cursor.line, cursor.column)
-    if (rects.length === 0) {
-      useApp.getState().notify('info', 'No matching position was found in the PDF. Recompile and try again.')
-      return
-    }
-    setPane('pdf')
-    // Give the PDF pane a frame to become visible before scrolling it.
-    requestAnimationFrame(() => pdfControl.highlight(rects))
-  } catch (err) {
-    notifyError(err)
-  }
-}
+/** Recompile, with the compile options in a menu next to it. */
+export function CompileButton(): React.JSX.Element {
+  const settings = useSettings()
+  const patchSettings = useApp((s) => s.patchSettings)
+  const compiling = useIde((s) => s.compiling)
+  const loading = useIde((s) => s.loading)
+  const compile = useIde((s) => s.compile)
+  const stopCompile = useIde((s) => s.stopCompile)
 
-/** Jump from a position in the PDF to the source line that produced it. */
-export async function syncToSource(clientX: number, clientY: number): Promise<void> {
-  const { projectId, openFile } = useIde.getState()
-  const point = pdfControl.locate(clientX, clientY)
-  if (!projectId || !point) return
-  try {
-    const target = await window.api.compile.syncToSource(projectId, point.page, point.x, point.y)
-    if (!target) {
-      useApp.getState().notify('info', 'No source location was found for this part of the PDF.')
-      return
-    }
-    await openFile(target.file, { line: target.line, column: target.column })
-  } catch (err) {
-    notifyError(err)
-  }
+  const compileEntries: MenuEntry[] = [
+    { type: 'header', label: 'Auto compile' },
+    { label: 'On', checked: settings.autoCompile, onClick: () => void patchSettings({ autoCompile: true }) },
+    { label: 'Off', checked: !settings.autoCompile, onClick: () => void patchSettings({ autoCompile: false }) },
+    { type: 'header', label: 'Compile error handling' },
+    {
+      label: 'Stop on first error',
+      checked: settings.stopOnFirstError,
+      onClick: () => void patchSettings({ stopOnFirstError: true })
+    },
+    {
+      label: 'Try to compile despite errors',
+      checked: !settings.stopOnFirstError,
+      onClick: () => void patchSettings({ stopOnFirstError: false })
+    },
+    { type: 'divider' },
+    { label: 'Stop compilation', disabled: !compiling, onClick: () => void stopCompile() },
+    { label: 'Recompile from scratch', disabled: compiling, onClick: () => void compile(true) }
+  ]
+
+  return (
+    <div className="split-btn">
+      <button
+        type="button"
+        className="btn btn-primary btn-sm split-main"
+        onClick={() => void compile()}
+        disabled={compiling || loading}
+        title={`Recompile the PDF (${MOD}+Enter)`}
+      >
+        <Icon path={compiling ? mdiLoading : mdiRefresh} size={16} spin={compiling} />
+        {compiling ? 'Compiling…' : 'Recompile'}
+      </button>
+      <Dropdown entries={compileEntries}>
+        {(toggle) => (
+          <button type="button" className="btn btn-primary btn-sm split-caret" onClick={toggle} aria-label="Compile options">
+            <Icon path={mdiChevronDown} size={16} />
+          </button>
+        )}
+      </Dropdown>
+    </div>
+  )
 }
 
 function PageInput(): React.JSX.Element {
@@ -135,7 +151,14 @@ function ZoomControls(): React.JSX.Element {
   )
 }
 
-export function PdfPane({ showSync }: { showSync: boolean }): React.JSX.Element {
+interface PdfPaneProps {
+  /** The buttons that jump between the source and the PDF. */
+  showSync: boolean
+  /** The pane fills a window of its own ("PDF in separate window"). */
+  inWindow?: boolean
+}
+
+export function PdfPane({ showSync, inWindow = false }: PdfPaneProps): React.JSX.Element {
   const settings = useSettings()
   const patchSettings = useApp((s) => s.patchSettings)
   const pdf = useIde((s) => s.pdf)
@@ -147,8 +170,6 @@ export function PdfPane({ showSync }: { showSync: boolean }): React.JSX.Element 
   const rootDoc = useIde((s) => s.rootDoc)
   const loading = useIde((s) => s.loading)
   const projectId = useIde((s) => s.projectId)
-  const compile = useIde((s) => s.compile)
-  const stopCompile = useIde((s) => s.stopCompile)
   const setPane = useIde((s) => s.setPane)
   const notify = useApp((s) => s.notify)
 
@@ -200,51 +221,13 @@ export function PdfPane({ showSync }: { showSync: boolean }): React.JSX.Element 
     }
   }
 
-  const compileEntries: MenuEntry[] = [
-    { type: 'header', label: 'Auto compile' },
-    { label: 'On', checked: settings.autoCompile, onClick: () => void patchSettings({ autoCompile: true }) },
-    { label: 'Off', checked: !settings.autoCompile, onClick: () => void patchSettings({ autoCompile: false }) },
-    { type: 'header', label: 'Compile error handling' },
-    {
-      label: 'Stop on first error',
-      checked: settings.stopOnFirstError,
-      onClick: () => void patchSettings({ stopOnFirstError: true })
-    },
-    {
-      label: 'Try to compile despite errors',
-      checked: !settings.stopOnFirstError,
-      onClick: () => void patchSettings({ stopOnFirstError: false })
-    },
-    { type: 'divider' },
-    { label: 'Stop compilation', disabled: !compiling, onClick: () => void stopCompile() },
-    { label: 'Recompile from scratch', disabled: compiling, onClick: () => void compile(true) }
-  ]
-
   const errors = result?.counts.errors ?? 0
   const warnings = result?.counts.warnings ?? 0
 
   return (
     <div className="pdf-pane">
       <div className="pdf-toolbar">
-        <div className="split-btn">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm split-main"
-            onClick={() => void compile()}
-            disabled={compiling || loading}
-            title={`Recompile the PDF (${MOD}+Enter)`}
-          >
-            <Icon path={compiling ? mdiLoading : mdiRefresh} size={16} spin={compiling} />
-            {compiling ? 'Compiling…' : 'Recompile'}
-          </button>
-          <Dropdown entries={compileEntries}>
-            {(toggle) => (
-              <button type="button" className="btn btn-primary btn-sm split-caret" onClick={toggle} aria-label="Compile options">
-                <Icon path={mdiChevronDown} size={16} />
-              </button>
-            )}
-          </Dropdown>
-        </div>
+        <CompileButton />
 
         <button
           type="button"
@@ -272,6 +255,17 @@ export function PdfPane({ showSync }: { showSync: boolean }): React.JSX.Element 
             <PageInput />
             <ZoomControls />
           </>
+        )}
+
+        {inWindow && (
+          <button
+            type="button"
+            className="pdf-tool"
+            onClick={() => void window.api.pdfWindow.close().catch(notifyError)}
+            title="Show the PDF in the main window again"
+          >
+            <Icon path={mdiDockRight} />
+          </button>
         )}
       </div>
 

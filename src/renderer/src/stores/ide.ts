@@ -57,6 +57,8 @@ interface IdeState {
   pane: 'pdf' | 'logs'
   /** The logs were opened automatically because a compile produced no PDF. */
   logsAuto: boolean
+  /** The PDF pane is in a window of its own (see ide/pdfLink.ts). */
+  pdfDetached: boolean
   outline: OutlineItem[]
   cursorLine: number
   saveState: SaveState
@@ -75,6 +77,10 @@ interface IdeState {
   stopCompile(): Promise<void>
   clearCache(): Promise<void>
   setPane(pane: 'pdf' | 'logs'): void
+  /** Moves the PDF pane to a window of its own, or brings that window to the front. */
+  detachPdf(): Promise<void>
+  /** Closes the PDF window; the PDF is shown in this window again. */
+  attachPdf(): void
   setCompiler(compiler: Compiler): Promise<void>
   setRootDoc(path: string | null): Promise<void>
   createFile(folder: string, name: string): Promise<void>
@@ -230,9 +236,15 @@ export const useIde = create<IdeState>((set, get) => {
     pdf: null,
     pane: 'pdf' as const,
     logsAuto: false,
+    pdfDetached: false,
     outline: [] as OutlineItem[],
     cursorLine: 1,
     saveState: 'saved' as SaveState
+  }
+
+  /** The PDF window shows the open project; it goes when the project does. */
+  const closePdfWindow = (): void => {
+    if (get().pdfDetached) void api.pdfWindow.close().catch(() => undefined)
   }
 
   return {
@@ -245,6 +257,7 @@ export const useIde = create<IdeState>((set, get) => {
       saveErrorShown = false
       editor.reset(id)
       setCompletionData({ index: EMPTY_INDEX, files: [] })
+      closePdfWindow()
       set({ ...blank, projectId: id, loading: true })
       try {
         const state = await api.projects.open(id)
@@ -302,6 +315,7 @@ export const useIde = create<IdeState>((set, get) => {
       if (!saved && !discardUnsaved) return false
       saveErrorShown = false
       editor.reset(null)
+      closePdfWindow()
       set({ ...blank })
       if (id) {
         void api.compile.stop(id).catch(() => undefined)
@@ -446,6 +460,27 @@ export const useIde = create<IdeState>((set, get) => {
 
     setPane(pane) {
       set({ pane, logsAuto: false })
+    },
+
+    async detachPdf() {
+      if (!get().projectId) return
+      if (get().pdfDetached) {
+        await api.pdfWindow.open()
+        return
+      }
+      set({ pdfDetached: true })
+      try {
+        await api.pdfWindow.open()
+      } catch (err) {
+        set({ pdfDetached: false })
+        notify('error', `Could not open the PDF in a separate window: ${errorMessage(err)}`)
+      }
+    },
+
+    attachPdf() {
+      if (!get().pdfDetached) return
+      set({ pdfDetached: false })
+      void api.pdfWindow.close().catch(() => undefined)
     },
 
     async setCompiler(compiler) {

@@ -1,9 +1,10 @@
 // Request handlers behind `window.api`. Everything the renderer can ask the
 // main process to do is listed here.
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import type { UnderleafApi } from '@shared/api'
 import { CHANNELS, EVENTS, type ChannelNamespace, type IpcReply } from '@shared/channels'
 import type { AppSettings, Compiler, DeepPartial, InlineRequest, ProofreadRequest, VersionRef } from '@shared/types'
@@ -12,6 +13,7 @@ import type { ApiKeyStore } from './apiKey'
 import { MAX_AFTER, MAX_BEFORE, serverBase, type AssistantClient } from './assistant'
 import { isLatexmkRc, rcFingerprint, type CompileManager } from './compile'
 import type { HistoryManager } from './history'
+import type { PdfWindowHost } from './pdfWindow'
 import {
   createFile,
   createFolder,
@@ -44,7 +46,9 @@ export interface IpcContext {
   history: HistoryManager
   assistant: AssistantClient
   apiKeys: ApiKeyStore
+  /** The main window. */
   window(): BrowserWindow | null
+  pdfWindow: PdfWindowHost
   /** Origins that are allowed to call the API (the app itself, plus the dev server). */
   trustedOrigins: string[]
   trash(target: string): Promise<void>
@@ -79,6 +83,11 @@ export function registerIpc(ctx: IpcContext): void {
     if (typeof p === 'string' && p && fromApp(event.senderFrame?.url)) allowPath(p)
   })
 
+  // A message from the main window for the PDF window, or the other way round.
+  ipcMain.on(EVENTS.pdfWindowPost, (event, message: unknown) => {
+    if (fromApp(event.senderFrame?.url)) ctx.pdfWindow.relay(event.sender, message)
+  })
+
   const send = (channel: string, payload: unknown): void => {
     const win = ctx.window()
     if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
@@ -86,22 +95,29 @@ export function registerIpc(ctx: IpcContext): void {
 
   const trusted = (event: IpcMainInvokeEvent): boolean => fromApp(event.senderFrame?.url)
 
+  /** The window that made the request being handled. */
+  const caller = new AsyncLocalStorage<BrowserWindow | null>()
+
   const register = <NS extends ChannelNamespace>(ns: NS, impl: Handlers[NS]): void => {
     for (const method of CHANNELS[ns]) {
       const fn = (impl as Record<string, (...args: unknown[]) => Promise<unknown>>)[method]
       ipcMain.handle(`${ns}:${method}`, async (event, ...args: unknown[]): Promise<IpcReply<unknown>> => {
         if (!trusted(event)) return { ok: false, error: 'Request rejected' }
-        try {
-          return { ok: true, value: await fn(...args) }
-        } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-        }
+        return caller.run(BrowserWindow.fromWebContents(event.sender), async () => {
+          try {
+            return { ok: true, value: await fn(...args) }
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) }
+          }
+        })
       })
     }
   }
 
+  /** Dialogs belong to the window that asked for them (the PDF window has a download button). */
   const dialogParent = (): BrowserWindow => {
-    const win = ctx.window()
+    const asking = caller.getStore()
+    const win = asking && !asking.isDestroyed() ? asking : ctx.window()
     if (!win) throw new Error('No window')
     return win
   }
@@ -177,7 +193,13 @@ export function registerIpc(ctx: IpcContext): void {
       if (safe.texBinPath !== undefined && safe.texBinPath !== '' && !chosenDirs.has(safe.texBinPath)) {
         delete safe.texBinPath
       }
-      return settings.update(safe)
+      const next = await settings.update(safe)
+      // The other window (main window or PDF window) follows.
+      const asking = caller.getStore()
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win !== asking && !win.isDestroyed()) win.webContents.send(EVENTS.settingsChanged, settings.get())
+      }
+      return next
     },
     chooseDirectory: async (title) => {
       const result = await dialog.showOpenDialog(dialogParent(), {
@@ -523,5 +545,12 @@ export function registerIpc(ctx: IpcContext): void {
       }
       return { origin, forThisServer: origin !== null && origin === current }
     }
+  })
+
+  // ------------------------------------------------------ PDF window
+
+  register('pdfWindow', {
+    open: async () => ctx.pdfWindow.open(),
+    close: async () => ctx.pdfWindow.close()
   })
 }

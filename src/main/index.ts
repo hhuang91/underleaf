@@ -8,20 +8,24 @@ import {
   Menu,
   net,
   protocol,
+  screen,
   shell,
   type MenuItemConstructorOptions
 } from 'electron'
 import { EVENTS } from '@shared/channels'
+import type { WindowBounds } from '@shared/types'
 import { ProjectAnalyzer } from './analysis'
 import { ApiKeyStore } from './apiKey'
 import { AssistantClient, type Probe } from './assistant'
 import { CompileManager } from './compile'
 import { HistoryManager } from './history'
 import { registerIpc } from './ipc'
+import { PdfWindowHost } from './pdfWindow'
 import { encodeProjectId, ProjectLibrary } from './projects'
 import { defaultSettings, SettingsStore } from './settings'
 import { isInside } from './util/fsx'
 import { ProjectWatcher } from './watcher'
+import { besideBounds, rememberedBounds, restoredBounds, type Placement } from './windowPlacement'
 
 const DEV_URL = process.env['ELECTRON_RENDERER_URL'] ?? null
 const APP_ORIGIN = 'underleaf://app'
@@ -48,6 +52,7 @@ const watcher = new ProjectWatcher()
 let compiler: CompileManager
 let history: HistoryManager | null = null
 let assistant: AssistantClient | null = null
+const pdfWindows = new PdfWindowHost({ mainWindow: () => mainWindow, create: createPdfWindow })
 
 // ---------------------------------------------------------------- paths
 
@@ -166,7 +171,12 @@ function registerAppProtocol(): void {
 // --------------------------------------------------------------- window
 
 function sendMenuCommand(command: string): void {
-  mainWindow?.webContents.send(EVENTS.menuCommand, command)
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  // Chosen in the menu bar while the PDF window was in front (macOS): what
+  // the command opens is in the main window.
+  if (command !== 'recompile' && pdfWindows.window?.isFocused()) win.focus()
+  win.webContents.send(EVENTS.menuCommand, command)
 }
 
 /**
@@ -251,7 +261,7 @@ function buildMenu(): void {
 }
 
 /** Right-click menu: spelling suggestions and the usual clipboard actions. */
-function attachContextMenu(win: BrowserWindow): void {
+function attachContextMenu(win: BrowserWindow, options: { proofread: boolean }): void {
   win.webContents.on('context-menu', (_event, params) => {
     const items: MenuItemConstructorOptions[] = []
     if (params.misspelledWord) {
@@ -274,7 +284,7 @@ function attachContextMenu(win: BrowserWindow): void {
         { role: 'selectAll' }
       )
       // The window only acts on it when the selection is in the editor.
-      if (settings.get().assistant.enabled && params.selectionText.trim()) {
+      if (options.proofread && settings.get().assistant.enabled && params.selectionText.trim()) {
         items.push({ type: 'separator' }, { label: 'Proofread Selection', click: () => sendMenuCommand('proofread') })
       }
     } else if (params.selectionText.trim()) {
@@ -289,33 +299,23 @@ function isAppUrl(url: string): boolean {
   return DEV_URL !== null && url.startsWith(DEV_URL)
 }
 
-function createWindow(): void {
-  const bounds = settings.get().windowBounds
-  const win = new BrowserWindow({
-    width: bounds?.width ?? 1440,
-    height: bounds?.height ?? 900,
-    x: bounds?.x,
-    y: bounds?.y,
-    minWidth: 880,
-    minHeight: 560,
-    show: false,
-    backgroundColor: '#1b222c',
-    title: 'Underleaf',
-    autoHideMenuBar: true,
-    icon: process.platform === 'linux' ? resourcePath('icon.png') : undefined,
-    webPreferences: {
-      preload: path.join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: true
-    }
-  })
-  mainWindow = win
-  if (bounds?.maximized) win.maximize()
-  win.once('ready-to-show', () => win.show())
+/** The app's page; `hash` picks a window other than the main one. */
+function appUrl(hash = ''): string {
+  return DEV_URL ? `${DEV_URL}${hash}` : `${APP_ORIGIN}/index.html${hash}`
+}
 
-  // Links (for example URLs inside the PDF) open in the system browser.
+function webPreferences(): Electron.WebPreferences {
+  return {
+    preload: path.join(__dirname, '../preload/index.js'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    spellcheck: true
+  }
+}
+
+/** Keeps a window on the app's own page. Links (for example in the PDF) open in the system browser. */
+function guardNavigation(win: BrowserWindow): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
@@ -325,21 +325,58 @@ function createWindow(): void {
     event.preventDefault()
     if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url)
   })
-  attachContextMenu(win)
+}
+
+const workAreas = (): Electron.Rectangle[] => screen.getAllDisplays().map((d) => d.workArea)
+
+/** Where each window was opened. */
+const placements = new WeakMap<BrowserWindow, Placement>()
+
+/**
+ * Remembers where a window is, for the next time it opens: its place when it
+ * is neither maximized nor minimized (also while it is), and whether it is
+ * maximized.
+ */
+function rememberBounds(win: BrowserWindow, key: 'windowBounds' | 'pdfWindowBounds'): void {
+  const placed = placements.get(win)
+  if (!placed || win.isDestroyed()) return
+  const bounds: WindowBounds = { ...rememberedBounds(win.getNormalBounds(), placed), maximized: win.isMaximized() }
+  void settings.update(key === 'windowBounds' ? { windowBounds: bounds } : { pdfWindowBounds: bounds })
+}
+
+function createWindow(): void {
+  const saved = settings.get().windowBounds
+  const place: Placement = saved ? restoredBounds(saved, workAreas()) : { width: 1440, height: 900 }
+  const win = new BrowserWindow({
+    ...place,
+    minWidth: 880,
+    minHeight: 560,
+    show: false,
+    backgroundColor: '#1b222c',
+    title: 'Underleaf',
+    autoHideMenuBar: true,
+    icon: process.platform === 'linux' ? resourcePath('icon.png') : undefined,
+    webPreferences: webPreferences()
+  })
+  mainWindow = win
+  placements.set(win, place)
+  if (saved?.maximized) win.maximize()
+  win.once('ready-to-show', () => win.show())
+  guardNavigation(win)
+  attachContextMenu(win, { proofread: true })
+
+  // The PDF window belongs to the page that opened it: when that page is
+  // loaded again or its renderer is gone, the PDF window goes too.
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) pdfWindows.close()
+  })
+  win.webContents.on('render-process-gone', () => pdfWindows.close())
 
   // Give the editor a moment to write unsaved changes before the window goes
   // away, and do not let it go quietly when they could not be written.
   let closing: 'no' | 'waiting' | 'yes' = 'no'
   win.on('close', (event) => {
-    if (!win.isMaximized() && !win.isMinimized() && !win.isFullScreen()) {
-      const b = win.getBounds()
-      void settings.update({ windowBounds: { ...b, maximized: false } })
-    } else {
-      const prev = settings.get().windowBounds
-      void settings.update({
-        windowBounds: { width: prev?.width ?? 1440, height: prev?.height ?? 900, x: prev?.x, y: prev?.y, maximized: win.isMaximized() }
-      })
-    }
+    rememberBounds(win, 'windowBounds')
     if (closing === 'yes' || win.webContents.isDestroyed() || win.webContents.isCrashed()) return
     event.preventDefault()
     if (closing === 'waiting') return
@@ -393,13 +430,48 @@ function createWindow(): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
     // On macOS the app lives on without its window; nothing may keep running for it.
+    pdfWindows.close()
     compiler?.stopAll()
     watcher.stopAll()
     assistant?.cancelAll()
   })
 
-  if (DEV_URL) void win.loadURL(DEV_URL)
-  else void win.loadURL(`${APP_ORIGIN}/index.html`)
+  void win.loadURL(appUrl())
+}
+
+/**
+ * The PDF in a window of its own (see ./pdfWindow.ts). It loads the same page
+ * as the main window, which shows only the PDF when it finds this hash.
+ */
+function createPdfWindow(): BrowserWindow {
+  const saved = settings.get().pdfWindowBounds
+  const main = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  const screenOfMain = main ? screen.getDisplayMatching(main.getBounds()) : screen.getPrimaryDisplay()
+  const place: Placement = saved ? restoredBounds(saved, workAreas()) : besideBounds(screenOfMain.workArea)
+  const win = new BrowserWindow({
+    ...place,
+    minWidth: 420,
+    minHeight: 320,
+    show: false,
+    backgroundColor: '#1b222c',
+    title: 'Underleaf',
+    autoHideMenuBar: true,
+    icon: process.platform === 'linux' ? resourcePath('icon.png') : undefined,
+    webPreferences: webPreferences()
+  })
+  placements.set(win, place)
+  // The menu bar belongs to the main window (on macOS there is only the one).
+  if (process.platform !== 'darwin') win.removeMenu()
+  if (saved?.maximized) win.maximize()
+  win.once('ready-to-show', () => win.show())
+  guardNavigation(win)
+  attachContextMenu(win, { proofread: false })
+  win.on('close', () => rememberBounds(win, 'pdfWindowBounds'))
+  // A window whose page has crashed can show nothing more; the PDF goes back
+  // to the main window.
+  win.webContents.on('render-process-gone', () => win.destroy())
+  void win.loadURL(appUrl('#pdf-window'))
+  return win
 }
 
 // ------------------------------------------------------------ lifecycle
@@ -493,6 +565,7 @@ async function bootstrap(): Promise<void> {
     assistant,
     apiKeys,
     window: () => mainWindow,
+    pdfWindow: pdfWindows,
     trustedOrigins: DEV_URL ? [`${APP_ORIGIN}/`, DEV_URL] : [`${APP_ORIGIN}/`],
     trash
   })
@@ -530,9 +603,17 @@ if (!app.requestSingleInstanceLock()) {
     quitting = true
   })
 
-  app.on('will-quit', () => {
+  let settingsOnDisk = false
+  app.on('will-quit', (event) => {
     compiler?.stopAll()
     watcher.stopAll()
+    // The windows have just saved where they were, as they closed. The app
+    // would end without waiting for that to reach the disk.
+    if (settingsOnDisk || !settings) return
+    settingsOnDisk = true
+    event.preventDefault()
+    const giveUp = new Promise((resolve) => setTimeout(resolve, 3000))
+    void Promise.race([settings.written(), giveUp]).finally(() => app.quit())
   })
 
   // No part of the app needs to open additional windows or webviews.

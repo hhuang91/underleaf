@@ -43,7 +43,8 @@ export function defaultSettings(libraryPath: string): AppSettings {
     pdfZoom: 'page-width',
     lastOpenFile: {},
     trustedRc: {},
-    windowBounds: null
+    windowBounds: null,
+    pdfWindowBounds: null
   }
 }
 
@@ -79,7 +80,7 @@ function mergeKnown(base: unknown, incoming: unknown, keyPath: string): unknown 
     }
     return out
   }
-  if (keyPath === 'windowBounds') {
+  if (keyPath === 'windowBounds' || keyPath === 'pdfWindowBounds') {
     if (incoming === null) return null
     if (!isPlainObject(incoming)) return base
     const { width, height, x, y, maximized } = incoming
@@ -157,6 +158,11 @@ export class SettingsStore {
   save(): Promise<void> {
     const snapshot = this.data
     this.writing = this.writing.then(() => writeJson(this.file, snapshot)).catch(() => undefined)
+    return this.writing
+  }
+
+  /** Resolves once the changes made so far are on disk (or could not be written). */
+  written(): Promise<void> {
     return this.writing
   }
 }

@@ -908,9 +908,151 @@ try {
   await win.waitForSelector('.toast.success')
   assert.equal((await fs.readFile(pdfPath)).subarray(0, 5).toString(), '%PDF-')
 
+  // ------------------------------------------------ PDF in a separate window
+  /**
+   * In the main process: 'close' the PDF window as its title bar button does,
+   * 'maximize' or 'unmaximize' it, or just look. Resolves with its normal
+   * bounds and whether it is maximized.
+   */
+  const onPdfWindow = (action) =>
+    app.evaluate(({ BrowserWindow }, what) => {
+      const pdfWindow = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('#pdf-window'))
+      if (!pdfWindow) return null
+      const state = { ...pdfWindow.getNormalBounds(), maximized: pdfWindow.isMaximized() }
+      if (what === 'close') pdfWindow.close()
+      if (what === 'maximize') pdfWindow.maximize()
+      if (what === 'unmaximize') pdfWindow.unmaximize()
+      return state
+    }, action)
+  const sameBounds = (a, b, tolerance = 2) =>
+    ['x', 'y', 'width', 'height'].every((key) => Math.abs(a[key] - b[key]) <= tolerance)
+  const openPdfWindow = async () => {
+    await win.click('.toolbar-btn >> text=Layout')
+    const [opened] = await Promise.all([
+      app.waitForEvent('window'),
+      win.click('.dropdown-item >> text=PDF in separate window')
+    ])
+    opened.on('console', (msg) => {
+      if (msg.type() === 'error') problems.push(`console (PDF window): ${msg.text()}`)
+    })
+    opened.on('pageerror', (err) => problems.push(`pageerror (PDF window): ${err.message}`))
+    if (slowdown > 1) {
+      const cdp = await opened.context().newCDPSession(opened)
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowdown })
+    }
+    await waitForPdf(opened)
+    return opened
+  }
+  let pdfWin = await openPdfWindow()
+  // The main window leaves the editor the whole width, and has a compile button of its own.
+  await win.waitForFunction(() => getComputedStyle(document.querySelector('.ide-pdf')).display === 'none')
+  assert.equal(await win.locator('.ide .pdf-pane').count(), 0, 'the PDF is not rendered in both windows')
+  await win.waitForSelector('.toolbar-compile .split-main')
+  await pdfWin.waitForFunction(() => document.title === 'Demo Paper – PDF')
+  await win.click('.toolbar-btn >> text=Layout')
+  assert.match(await win.locator('.dropdown-item:has(.check svg)').innerText(), /PDF in separate window/)
+  await win.keyboard.press('Escape')
+  await shot(pdfWin, 'pdf-window')
+
+  // Typed in the main window and compiled from the PDF window: the new PDF shows up over there.
+  await win.click('.cm-content')
+  await win.keyboard.press(`${mod}+Home`)
+  await win.click('.cm-line:has-text("\\\\maketitle")')
+  await win.keyboard.press('End')
+  await win.keyboard.press('Enter')
+  await win.keyboard.type('Elsewhere compiled.')
+  await pdfWin.click('.split-main')
+  await pdfWin.waitForFunction(
+    () =>
+      [...document.querySelectorAll('.pdf-container:not(.pending) .textLayer')].some((layer) =>
+        layer.textContent?.includes('Elsewhere')
+      ),
+    null,
+    { timeout: compileTimeout }
+  )
+  await win.waitForFunction(() => !document.querySelector('.split-main')?.textContent?.includes('Compiling'), null, {
+    timeout: compileTimeout
+  })
+  await shot(win, 'editor-with-pdf-window')
+
+  // The logs open in the PDF window, as in the PDF pane.
+  await pdfWin.click('.pdf-tool[title="Logs and output files"]')
+  await pdfWin.waitForSelector('.logs-summary.ok')
+  await pdfWin.click('.pdf-tool[title="Logs and output files"]')
+  await pdfWin.waitForFunction(() => !document.querySelector('.logs-pane'))
+
+  // source -> PDF: the cursor is in the main window; the place is shown in the PDF window.
+  await win.click('.cm-line:has-text("Everything in this project")')
+  await pdfWin.click('.sync-buttons button >> nth=0')
+  const farMark = await pdfWin.waitForSelector('.pdf-sync-highlight')
+  await pdfWin.waitForTimeout(600) // the PDF scrolls to it smoothly
+  const farBox = await farMark.boundingBox()
+  // PDF -> source: a double-click in the PDF window moves the cursor in the main window.
+  await win.keyboard.press(`${mod}+Home`)
+  await pdfWin.mouse.dblclick(farBox.x + farBox.width / 3, farBox.y + farBox.height / 2)
+  await win.waitForFunction(() =>
+    /Everything in this project|compiled locally|you want to work online|upload it to Overleaf/.test(
+      document.querySelector('.cm-activeLine')?.textContent ?? ''
+    )
+  )
+
+  // Its download button saves the PDF, with the dialog over the PDF window.
+  const pdfCopy = path.join(tmp, 'From the PDF window.pdf')
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async (parent) => {
+      globalThis.saveDialogFor = parent?.webContents.getURL() ?? null
+      return { canceled: false, filePath: target }
+    }
+  }, pdfCopy)
+  await pdfWin.click('.pdf-tool[title="Download PDF"]')
+  await pdfWin.waitForSelector('.toast.success')
+  assert.equal((await fs.readFile(pdfCopy)).subarray(0, 5).toString(), '%PDF-')
+  assert.match(await app.evaluate(() => globalThis.saveDialogFor), /#pdf-window$/)
+
+  // A zoom chosen in the PDF window reaches the main window too ...
+  await pdfWin.click('.pdf-zoom button[title="Zoom in"]')
+  const zoomed = (await pdfWin.locator('.pdf-zoom-value').innerText()).trim()
+  const settingsFile = path.join(tmp, 'user-data', 'settings.json')
+  const savedSettings = async () => JSON.parse(await fs.readFile(settingsFile, 'utf8'))
+  await until(
+    async () => `${Math.round(Number((await savedSettings()).pdfZoom) * 100)}%` === zoomed,
+    'the zoom to be saved'
+  )
+
+  // ... which shows the PDF at that zoom when the window is closed (here as
+  // with the button in its title bar, while it is maximized).
+  const lastBounds = await onPdfWindow('maximize')
+  await until(async () => (await onPdfWindow('look')).maximized, 'the PDF window to be maximized')
+  await Promise.all([pdfWin.waitForEvent('close'), onPdfWindow('close')])
+  await waitForPdf(win)
+  await win.waitForFunction((z) => document.querySelector('.pdf-zoom-value')?.textContent?.trim() === z, zoomed)
+  assert.equal(await win.locator('.toolbar-compile').count(), 0)
+  await until(async () => (await savedSettings()).pdfWindowBounds !== null, 'the window bounds to be saved')
+  // (What is remembered is where the window was put, which with display
+  // scaling is a few pixels off what it reports; see rememberedBounds.)
+  const remembered = (await savedSettings()).pdfWindowBounds
+  assert.ok(remembered.maximized && sameBounds(remembered, lastBounds, 16), 'the place it has when not maximized is remembered')
+
+  // The next time, the window opens as it was: maximized, and back in its
+  // place when it is not. Its own button puts the PDF back as well.
+  pdfWin = await openPdfWindow()
+  assert.equal((await onPdfWindow('look')).maximized, true, 'the window opens maximized')
+  await onPdfWindow('unmaximize')
+  await until(async () => !(await onPdfWindow('look')).maximized, 'the PDF window to be restored')
+  assert.ok(sameBounds(await onPdfWindow('look'), lastBounds), 'the window opens where it was')
+  await Promise.all([
+    pdfWin.waitForEvent('close'),
+    pdfWin.click('.pdf-tool[title="Show the PDF in the main window again"]')
+  ])
+  await waitForPdf(win)
+
+  // With the window open once more: it closes with the project (below).
+  pdfWin = await openPdfWindow()
+
   // ------------------------------------------------- back to the dashboard
-  await win.click('.toolbar-btn[title="Back to your projects"]')
+  await Promise.all([pdfWin.waitForEvent('close'), win.click('.toolbar-btn[title="Back to your projects"]')])
   await win.waitForSelector('.dash-table')
+  assert.equal(app.windows().length, 1, 'the PDF window closed with the project')
   assert.match(await win.locator('.project-link').first().innerText(), /Demo Paper/)
   await shot(win, 'dashboard')
   await win.click('.dash-nav-btn')

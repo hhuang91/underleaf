@@ -58,6 +58,53 @@ export interface AssistantProgressEvent {
   thinking: boolean
 }
 
+// The PDF can be shown in a window of its own. The main window keeps the
+// project; the PDF window shows what the main window tells it, and asks the
+// main window to do what would change anything. The main process passes their
+// messages on (see src/main/pdfWindow.ts).
+
+/** What the PDF window shows. The main window sends the parts that change. */
+export interface PdfWindowState {
+  projectId: string | null
+  /** The project's name, for the window title. */
+  name: string
+  /**
+   * The PDF as the main window has it, read once its compile finished. (The
+   * file itself is rewritten while the next compile runs.)
+   */
+  pdf: { version: number; data: Uint8Array } | null
+  pane: 'pdf' | 'logs'
+  compiling: boolean
+  progress: string
+  progressNote: string
+  loading: boolean
+  rootDoc: string | null
+  result: CompileResult | null
+}
+
+/** Main window -> PDF window. */
+export type ToPdfWindow =
+  | { type: 'state'; patch: Partial<PdfWindowState> }
+  /** A place in the PDF to show; none means that nothing matched. */
+  | { type: 'highlight'; rects: PdfRect[] }
+
+/** PDF window -> main window. */
+export type FromPdfWindow =
+  /** The window has loaded and needs the whole state. */
+  | { type: 'ready' }
+  | { type: 'compile'; fromScratch: boolean }
+  | { type: 'stop' }
+  | { type: 'pane'; pane: 'pdf' | 'logs' }
+  /** Open a file in the editor, at a line if there is one. */
+  | { type: 'jump'; file: string; line: number | null; column: number | null }
+  | { type: 'clearCache' }
+  | { type: 'trustRc' }
+  /** Show where the editor's cursor is in the PDF. */
+  | { type: 'syncToPdf' }
+
+/** What the main window hears from the PDF window, and from the main process that it closed. */
+export type PdfWindowEvent = FromPdfWindow | { type: 'closed' }
+
 /** The API exposed to the renderer as `window.api`. */
 export interface UnderleafApi {
   app: {
@@ -70,6 +117,8 @@ export interface UnderleafApi {
     texStatus(refresh: boolean): Promise<TexStatus>
     /** Absolute path of a file dropped onto the window. */
     pathForFile(file: File): string
+    /** Another window (the PDF window, say) changed the settings. */
+    onSettingsChanged(cb: (settings: AppSettings) => void): () => void
     onMenuCommand(cb: (command: string) => void): () => void
     /**
      * Registers the handler that saves pending edits before the window closes.
@@ -181,5 +230,17 @@ export interface UnderleafApi {
     /** Whether a key is stored, and for which server (scheme, host and port). */
     keyStatus(): Promise<{ origin: string | null; forThisServer: boolean }>
     onProgress(cb: (event: AssistantProgressEvent) => void): () => void
+  }
+  /** The PDF in a window of its own. */
+  pdfWindow: {
+    /** Opens the PDF window, or brings it to the front. */
+    open(): Promise<void>
+    close(): Promise<void>
+    /**
+     * Sends a message to the other window. Only the kinds meant for the other
+     * window arrive there (see ToPdfWindow and FromPdfWindow).
+     */
+    post(message: ToPdfWindow | FromPdfWindow): void
+    onMessage(cb: (message: ToPdfWindow | PdfWindowEvent) => void): () => void
   }
 }

@@ -100,6 +100,7 @@ describe('settings store', () => {
           externalProjects: ['/a', 7],
           lastOpenFile: { '/a': 'main.tex', '/b': 3 },
           windowBounds: { width: 800, height: 600, maximized: true },
+          pdfWindowBounds: { width: 'wide', height: 600 },
           extra: true
         })
       )
@@ -114,14 +115,38 @@ describe('settings store', () => {
       expect(s.externalProjects).toEqual(['/a'])
       expect(s.lastOpenFile).toEqual({ '/a': 'main.tex' })
       expect(s.windowBounds).toMatchObject({ width: 800, height: 600, maximized: true })
+      expect(s.pdfWindowBounds).toBeNull()
       expect(s).not.toHaveProperty('extra')
       expect(s.libraryPath).toBe(defaults.libraryPath)
 
-      await store.update({ editor: { fontSize: 15 }, lastOpenFile: { '/c': 'x.tex' } })
+      await store.update({
+        editor: { fontSize: 15 },
+        lastOpenFile: { '/c': 'x.tex' },
+        pdfWindowBounds: { x: -1200, y: 40, width: 900, height: 1000, maximized: false }
+      })
       const reloaded = await SettingsStore.load(file, defaults)
       expect(reloaded.get().editor.fontSize).toBe(15)
       expect(reloaded.get().editor.theme).toBe('dracula')
       expect(reloaded.get().lastOpenFile).toEqual({ '/a': 'main.tex', '/c': 'x.tex' })
+      expect(reloaded.get().pdfWindowBounds).toEqual({ x: -1200, y: 40, width: 900, height: 1000, maximized: false })
+      expect(reloaded.get().windowBounds).toMatchObject({ width: 800, height: 600, maximized: true })
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('says when the last changes are on disk', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'underleaf-settings-'))
+    try {
+      const file = path.join(dir, 'settings.json')
+      const store = await SettingsStore.load(file, defaultSettings('/library'))
+      // As when windows close one after the other and the app is about to quit.
+      void store.update({ windowBounds: { width: 900, height: 700, maximized: false } })
+      void store.update({ pdfWindowBounds: { x: 10, y: 20, width: 600, height: 800, maximized: true } })
+      await store.written()
+      const onDisk = JSON.parse(await fs.readFile(file, 'utf8'))
+      expect(onDisk.windowBounds).toMatchObject({ width: 900, height: 700 })
+      expect(onDisk.pdfWindowBounds).toEqual({ x: 10, y: 20, width: 600, height: 800, maximized: true })
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }

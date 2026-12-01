@@ -170,10 +170,12 @@ const PdfLayer = memo(function PdfLayer(props: PdfLayerProps): React.JSX.Element
     // Continue exactly where the previous version of the document was. The
     // pane can be out of sight when a document arrives (the "Editor only"
     // layout, or the History screen is up); PDF.js cannot place a page that
-    // has no size, so that waits until the pane is back.
+    // has no size, so that waits until the pane is back. Nor can it place
+    // pages that it has not set up yet: a document is set some time before
+    // its pages are (on a slow machine, the pane may be resized in between).
     let placed = false
     const place = (): void => {
-      if (placed || disposed || !viewer.pdfDocument || container.clientWidth === 0) return
+      if (placed || disposed || !viewer.pdfDocument || viewer.pagesCount === 0 || container.clientWidth === 0) return
       placed = true
       viewer.currentScaleValue = view.current.scale
       container.scrollTop = view.current.scrollTop

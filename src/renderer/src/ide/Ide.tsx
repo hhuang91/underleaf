@@ -29,7 +29,8 @@ import { FileTree } from './FileTree'
 import { HistoryView, SaveVersionModal } from './HistoryView'
 import { HotkeysModal, MenuDrawer, WordCountModal } from './MenuDrawer'
 import { Outline } from './Outline'
-import { PdfPane } from './PdfPane'
+import { servePdfWindow } from './pdfLink'
+import { CompileButton, PdfPane } from './PdfPane'
 import { ProofreadModal } from './ProofreadModal'
 
 type IdeModal = 'hotkeys' | 'word-count' | 'settings' | 'unsaved' | 'save-version' | null
@@ -112,6 +113,7 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
   const notify = useApp((s) => s.notify)
   const loading = useIde((s) => s.loading)
   const loadError = useIde((s) => s.loadError)
+  const pdfDetached = useIde((s) => s.pdfDetached)
   const historyOpen = useHistory((s) => s.open)
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -123,11 +125,15 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
   const dragStart = useRef({ treeWidth: 0, ratio: 0 })
   const contentRef = useRef<HTMLDivElement>(null)
   const view = settings.layout.view
+  // With the PDF in a window of its own, the editor has this one to itself.
+  const layout: LayoutView = pdfDetached ? 'editor' : view
 
   useEffect(() => {
     // A rename gives the project a new id while it stays loaded; only load on a real switch.
     if (useIde.getState().projectId !== projectId) void useIde.getState().load(projectId)
   }, [projectId])
+
+  useEffect(() => servePdfWindow(), [])
 
   useEffect(
     () => () => {
@@ -273,12 +279,21 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const setView = (next: LayoutView): void => void patchSettings({ layout: { view: next } })
+  const setView = (next: LayoutView): void => {
+    useIde.getState().attachPdf()
+    void patchSettings({ layout: { view: next } })
+  }
 
   const layoutEntries: MenuEntry[] = [
-    { label: 'Editor & PDF', checked: view === 'split', onClick: () => setView('split') },
-    { label: 'Editor only', checked: view === 'editor', onClick: () => setView('editor') },
-    { label: 'PDF only', checked: view === 'pdf', onClick: () => setView('pdf') }
+    { label: 'Editor & PDF', checked: !pdfDetached && view === 'split', onClick: () => setView('split') },
+    { label: 'Editor only', checked: !pdfDetached && view === 'editor', onClick: () => setView('editor') },
+    { label: 'PDF only', checked: !pdfDetached && view === 'pdf', onClick: () => setView('pdf') },
+    { type: 'divider' },
+    {
+      label: 'PDF in separate window',
+      checked: pdfDetached,
+      onClick: () => void useIde.getState().detachPdf()
+    }
   ]
 
   return (
@@ -292,6 +307,12 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
           <button type="button" className="toolbar-btn icon-only" onClick={() => void goHome()} title="Back to your projects">
             <Icon path={mdiHomeOutline} size={20} />
           </button>
+          {pdfDetached && (
+            // The PDF window has one too; this one saves going over there.
+            <div className="toolbar-compile">
+              <CompileButton />
+            </div>
+          )}
         </div>
 
         <div className="ide-toolbar-center">
@@ -357,13 +378,13 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
             <section
               className="ide-editor"
               style={{
-                display: view === 'pdf' ? 'none' : undefined,
-                flex: view === 'split' ? `0 0 ${ratio * 100}%` : '1 1 auto'
+                display: layout === 'pdf' ? 'none' : undefined,
+                flex: layout === 'split' ? `0 0 ${ratio * 100}%` : '1 1 auto'
               }}
             >
               <EditorPane />
             </section>
-            {view === 'split' && (
+            {layout === 'split' && (
               <Splitter
                 className="main-splitter"
                 onStart={() => (dragStart.current.ratio = ratio)}
@@ -378,8 +399,9 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
                 }}
               />
             )}
-            <section className="ide-pdf" style={{ display: view === 'editor' ? 'none' : undefined }}>
-              <PdfPane showSync={view === 'split'} />
+            <section className="ide-pdf" style={{ display: layout === 'editor' ? 'none' : undefined }}>
+              {/* Not even out of sight while the PDF window shows it: no need to render it twice. */}
+              {!pdfDetached && <PdfPane showSync={layout === 'split'} />}
             </section>
           </div>
           {loading && (

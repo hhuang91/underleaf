@@ -84,7 +84,8 @@ jobs:
           fi
 
       # Uploaded before the end-to-end tests, so that a build is there to look
-      # at when one of them fails.
+      # at when one of them fails. latest.yml / latest-mac.yml and the
+      # .blockmap files are what "Check for Updates" reads from a release.
       - uses: actions/upload-artifact@v7
         with:
           name: Underleaf-${{ matrix.name }}
@@ -92,6 +93,8 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/*.zip
+            dist/latest*.yml
+            dist/*.blockmap
           if-no-files-found: error
 
       # The tests below drive the packaged app the way a user would. The hosted
@@ -145,6 +148,22 @@ jobs:
         env:
           UNDERLEAF_E2E_APP: ${{ env.UNDERLEAF_INSTALLED_APP }}
           UNDERLEAF_E2E_RUN: installed
+
+      # An update of the installed app, from start to end: a newer version
+      # (the same app, numbered 99.0.0) is offered by a local server; the app
+      # downloads it, the installer replaces the app and starts the new one.
+      - name: Build a newer version to update to
+        if: runner.os == 'Windows'
+        run: npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist/next
+
+      - name: Update the installed app
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: node tests/e2e/update.mjs
+        env:
+          UNDERLEAF_E2E_APP: ${{ env.UNDERLEAF_INSTALLED_APP }}
+          UNDERLEAF_UPDATE_DIR: dist/next
+          UNDERLEAF_E2E_INSTALL_UPDATE: '1'
 
       - name: Keep the screenshots of the end-to-end tests
         if: always()

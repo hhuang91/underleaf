@@ -14,6 +14,7 @@ import { MAX_AFTER, MAX_BEFORE, serverBase, type AssistantClient } from './assis
 import { isLatexmkRc, rcFingerprint, type CompileManager } from './compile'
 import type { HistoryManager } from './history'
 import type { PdfWindowHost } from './pdfWindow'
+import type { UpdateService } from './updates'
 import {
   createFile,
   createFolder,
@@ -49,6 +50,7 @@ export interface IpcContext {
   /** The main window. */
   window(): BrowserWindow | null
   pdfWindow: PdfWindowHost
+  updates: UpdateService
   /** Origins that are allowed to call the API (the app itself, plus the dev server). */
   trustedOrigins: string[]
   trash(target: string): Promise<void>
@@ -552,5 +554,16 @@ export function registerIpc(ctx: IpcContext): void {
   register('pdfWindow', {
     open: async () => ctx.pdfWindow.open(),
     close: async () => ctx.pdfWindow.close()
+  })
+
+  // --------------------------------------------------------- updates
+
+  register('updates', {
+    status: async () => ctx.updates.current,
+    check: async () => ctx.updates.check(),
+    // Not waited for: it takes a while, and its progress is sent as it goes.
+    download: async () => void ctx.updates.download(),
+    cancel: async () => ctx.updates.cancel(),
+    install: async () => ctx.updates.install()
   })
 }

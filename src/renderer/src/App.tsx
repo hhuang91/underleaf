@@ -2,24 +2,33 @@ import { useEffect } from 'react'
 import { mdiLoading } from '@mdi/js'
 import { Icon } from './components/Icon'
 import { Toasts } from './components/Toasts'
+import { UpdatesModal } from './components/UpdatePanel'
 import { Dashboard } from './dashboard/Dashboard'
 import { editor } from './editor/controller'
 import { Ide } from './ide/Ide'
 import { emitMenuCommand } from './lib/menuBus'
 import { useApp } from './stores/app'
+import { useUpdates } from './stores/updates'
 
 export function App(): React.JSX.Element {
   const ready = useApp((s) => s.ready)
   const fatal = useApp((s) => s.fatal)
   const route = useApp((s) => s.route)
+  const updatesDialog = useUpdates((s) => s.dialog)
 
   useEffect(() => {
     void useApp.getState().init()
-    const offMenu = window.api.app.onMenuCommand(emitMenuCommand)
+    const offUpdates = useUpdates.getState().follow()
+    const offMenu = window.api.app.onMenuCommand((command) => {
+      // The same on every screen.
+      if (command === 'check-updates') useUpdates.getState().showDialog()
+      else emitMenuCommand(command)
+    })
     // The main process asks for this before the window closes. A false result
     // (something could not be saved) makes it ask the user first.
     const offFlush = window.api.app.onFlushRequest(() => editor.flush())
     return () => {
+      offUpdates()
       offMenu()
       offFlush()
     }
@@ -58,6 +67,7 @@ export function App(): React.JSX.Element {
   return (
     <>
       {route.name === 'project' ? <Ide projectId={route.id} /> : <Dashboard />}
+      {updatesDialog && <UpdatesModal />}
       <Toasts />
     </>
   )

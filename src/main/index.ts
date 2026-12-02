@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -23,6 +24,8 @@ import { registerIpc } from './ipc'
 import { PdfWindowHost } from './pdfWindow'
 import { encodeProjectId, ProjectLibrary } from './projects'
 import { defaultSettings, SettingsStore } from './settings'
+import { updateMode } from './updateInfo'
+import { UpdateService } from './updates'
 import { isInside } from './util/fsx'
 import { ProjectWatcher } from './watcher'
 import { besideBounds, rememberedBounds, restoredBounds, type Placement } from './windowPlacement'
@@ -52,6 +55,7 @@ const watcher = new ProjectWatcher()
 let compiler: CompileManager
 let history: HistoryManager | null = null
 let assistant: AssistantClient | null = null
+let updates: UpdateService | null = null
 const pdfWindows = new PdfWindowHost({ mainWindow: () => mainWindow, create: createPdfWindow })
 
 // ---------------------------------------------------------------- paths
@@ -197,6 +201,7 @@ function buildMenu(): void {
       label: app.name,
       submenu: [
         { role: 'about' },
+        { label: 'Check for Updates…', click: () => sendMenuCommand('check-updates') },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'Cmd+,', click: () => sendMenuCommand('settings') },
         { type: 'separator' },
@@ -254,6 +259,8 @@ function buildMenu(): void {
       },
       { label: 'Keyboard Shortcuts', click: () => sendMenuCommand('hotkeys') },
       { type: 'separator' },
+      // On macOS it is in the application menu.
+      ...(isMac ? [] : ([{ label: 'Check for Updates…', click: () => sendMenuCommand('check-updates') }] as MenuItemConstructorOptions[])),
       { label: 'Open-Source Licenses', click: () => void openLicenses() }
     ]
   })
@@ -417,6 +424,8 @@ function createWindow(): void {
       } else {
         closing = 'no'
         quitting = false
+        // Not even to install an update.
+        updates?.restartCancelled()
       }
     }
     const onDone = (e: Electron.IpcMainEvent, saved: unknown): void => {
@@ -555,6 +564,18 @@ async function bootstrap(): Promise<void> {
     probes
   })
 
+  // Updates, only when the user asks. Tests point it at a server of their own
+  // with UNDERLEAF_UPDATE_URL.
+  const installedByInstaller = existsSync(path.join(path.dirname(process.execPath), `Uninstall ${app.getName()}.exe`))
+  const updateService = new UpdateService({
+    mode: updateMode(process.platform, { isPackaged: app.isPackaged, installed: installedByInstaller }, process.env),
+    onStatus: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(EVENTS.updateStatus, status)
+    },
+    testFeed: process.env['UNDERLEAF_UPDATE_URL'] || undefined
+  })
+  updates = updateService
+
   registerIpc({
     settings,
     library,
@@ -566,6 +587,7 @@ async function bootstrap(): Promise<void> {
     apiKeys,
     window: () => mainWindow,
     pdfWindow: pdfWindows,
+    updates: updateService,
     trustedOrigins: DEV_URL ? [`${APP_ORIGIN}/`, DEV_URL] : [`${APP_ORIGIN}/`],
     trash
   })

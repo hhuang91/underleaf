@@ -11,7 +11,7 @@ import type {
   ToPdfWindow,
   UnderleafApi
 } from '@shared/api'
-import type { AppSettings } from '@shared/types'
+import type { AppSettings, UpdateStatus } from '@shared/types'
 import { CHANNELS, EVENTS, type ChannelNamespace, type IpcReply } from '@shared/channels'
 
 function call(channel: string) {
@@ -82,6 +82,10 @@ const api = {
     post: (message: ToPdfWindow | FromPdfWindow) => ipcRenderer.send(EVENTS.pdfWindowPost, message),
     onMessage: (cb: (message: ToPdfWindow | PdfWindowEvent) => void) =>
       subscribe<ToPdfWindow | PdfWindowEvent>(EVENTS.pdfWindowMessage, cb)
+  },
+  updates: {
+    ...namespace('updates'),
+    onStatus: (cb: (status: UpdateStatus) => void) => subscribe<UpdateStatus>(EVENTS.updateStatus, cb)
   }
 } as unknown as UnderleafApi
 

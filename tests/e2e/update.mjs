@@ -82,10 +82,47 @@ async function until(check, what, timeout = 30_000) {
   }
 }
 
+/** The processes that an update involves, for when it gets stuck. */
+const processes = () => {
+  try {
+    return execFileSync(
+      'powershell',
+      [
+        '-NoProfile',
+        '-Command',
+        "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'nderleaf' } | ForEach-Object { '{0} pid={1} parent={2} {3}' -f $_.Name, $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"
+      ],
+      { encoding: 'utf8' }
+    )
+  } catch (err) {
+    return String(err)
+  }
+}
+
+// What happens when, with the app's own output (electron-updater's log, in
+// tests) in between: an update involves several processes, and a failure on
+// a build machine is understood from this or not at all.
+const started = Date.now()
+const log = (what) => console.log(`[${((Date.now() - started) / 1000).toFixed(1)} s] ${what}`)
+
 // First a download that arrives damaged: its checksum does not match.
 const server = await startUpdateServer({ dir: updateDir, damaged: true })
 env.UNDERLEAF_UPDATE_URL = server.url
 const app = await electron.launch({ executablePath: appPath, args: [], env })
+// The app process itself. (Playwright reports the app closed only once its
+// output is closed as well, which the installer, started by the app, keeps
+// open until it is done.)
+const child = app.process()
+let exited = false
+child.once('exit', (code) => {
+  exited = true
+  log(`the app quit (exit code ${code})`)
+})
+for (const stream of [child.stdout, child.stderr]) {
+  stream?.on('data', (data) => {
+    for (const line of String(data).split(/\r?\n/)) if (line.trim()) log(`  app: ${line}`)
+  })
+}
 let win = null
 let restarted = false
 try {
@@ -106,13 +143,16 @@ try {
   await win.click('.drawer-link >> text=Check for Updates…')
   const dialog = win.locator('.modal[aria-label="Updates"]')
   await dialog.locator('.update-panel[data-state="available"]').waitFor()
+  log(`${oldVersion} finds ${newVersion}; downloading a damaged copy`)
   await dialog.locator('button:has-text("Download and install")').click()
   await dialog.locator('.update-panel[data-state="error"]').waitFor({ timeout: 120_000 })
   assert.match(await dialog.locator('.hint').innerText(), /damaged/)
   await win.screenshot({ path: path.join(shots, '01-damaged.png') })
 
-  // Then the real thing, in the background: when it is there, a notice says so.
-  await server.offer({ dir: updateDir })
+  // Then the real thing, in the background: when it is there, a notice says
+  // so. (It arrives slowly enough for the dialog to be closed by then.)
+  log('refused; downloading the real one')
+  await server.offer({ dir: updateDir, slow: true })
   await dialog.locator('button:has-text("Try again")').click()
   await dialog.locator('button:has-text("Download and install")').click()
   await dialog.locator('.modal-footer >> text=Close').click()
@@ -123,29 +163,35 @@ try {
   assert.deepEqual(problems, [])
 
   // Typed right before "Restart now", sooner than the editor saves by itself.
+  log('downloaded; typing, then Restart now')
   await win.click('.cm-content')
   await win.keyboard.press('Control+End')
   await win.keyboard.type('\nTyped just before the update.')
-  const exited = app.waitForEvent('close', { timeout: 60_000 })
   await restartNow.click()
-  await exited
+  await until(() => exited, 'the app to quit', 60_000).catch((err) => {
+    log(`still running:\n${processes()}`)
+    throw err
+  })
   restarted = true
 
   // The installer replaces the app and starts the new version.
   await until(() => fileVersion(appPath) === newVersion, `version ${newVersion} to be installed`, 240_000)
+  log(`${newVersion} installed`)
   await until(() => runningFrom(appPath) > 0, 'the new version to start', 60_000)
+  log(`${newVersion} started`)
   const mainTex = path.join(tmp, 'Library', 'Before the update', 'main.tex')
   assert.match(await fs.readFile(mainTex, 'utf8'), /Typed just before the update\./, 'what was typed was saved')
   console.log(`Update test passed: ${oldVersion} -> ${newVersion} installed and started.`)
 } catch (err) {
-  if (win && !restarted) await win.screenshot({ path: path.join(shots, 'FAILED.png') }).catch(() => undefined)
+  log(`failed: ${err instanceof Error ? err.message : err}`)
+  if (win && !exited) await win.screenshot({ path: path.join(shots, 'FAILED.png'), timeout: 10_000 }).catch(() => undefined)
   throw err
 } finally {
   if (!restarted) {
     // Ended without quitting: a downloaded update is installed when the app
     // quits, and that is not for a test that went wrong.
     await fs.rm(pending, { recursive: true, force: true }).catch(() => undefined)
-    app.process().kill()
+    if (!exited) child.kill()
   } else {
     // The new version, started by the installer.
     try {

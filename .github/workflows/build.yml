@@ -154,6 +154,8 @@ jobs:
       # downloads it, the installer replaces the app and starts the new one.
       - name: Build a newer version to update to
         if: runner.os == 'Windows'
+        # Not in PowerShell, which splits "-c.name=value" at the dot.
+        shell: bash
         run: npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist/next
 
       - name: Update the installed app

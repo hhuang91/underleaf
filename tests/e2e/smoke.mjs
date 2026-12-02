@@ -18,6 +18,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { _electron as electron } from 'playwright'
 import { startFakeLlm } from '../fixtures/fake-llm.mjs'
+import { startUpdateServer } from '../fixtures/update-server.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const run = process.env.UNDERLEAF_E2E_RUN ?? ''
@@ -49,6 +50,10 @@ delete env.ELECTRON_RUN_AS_NODE
 // real one may be running.
 const llm = await startFakeLlm()
 env.UNDERLEAF_ASSISTANT_PROBES = `Test server=${llm.port}`
+// A stand-in for the releases on GitHub (tests/fixtures/update-server.mjs),
+// offering a version newer than any real one.
+const updates = await startUpdateServer({ version: '99.0.0' })
+env.UNDERLEAF_UPDATE_URL = updates.url
 
 // UNDERLEAF_E2E_APP=<path to a packaged executable> tests a packaged build
 // (for example dist/win-unpacked/Underleaf.exe) instead of the working tree.
@@ -151,7 +156,8 @@ try {
       (item) => item.label
     ),
     resources: a.isPackaged ? process.resourcesPath : `${a.getAppPath()}/resources`,
-    isPackaged: a.isPackaged
+    isPackaged: a.isPackaged,
+    version: a.getVersion()
   }))
   assert.ok(about.help.includes('Open-Source Licenses'), 'the Help menu offers the licences')
   assert.match(await fs.readFile(path.join(about.resources, 'THIRD_PARTY_LICENSES.txt'), 'utf8'), /^react \d+\./m)
@@ -1058,7 +1064,74 @@ try {
   await win.click('.dash-nav-btn')
   await win.waitForSelector('.settings-section')
   await shot(win, 'settings')
+
+  // ----------------------------------------------------- check for updates
+  // Not once in all of the above did the app look for an update by itself.
+  assert.deepEqual(
+    updates.requests.map((r) => r.path),
+    [],
+    'the app does not check for updates by itself'
+  )
+  const updatePanel = win.locator('.settings-section .update-panel')
+  await updatePanel.scrollIntoViewIfNeeded()
+  await updatePanel.locator('button:has-text("Check for updates")').click()
+  await win.waitForSelector('.settings-section .update-panel[data-state="available"]')
+  assert.match(
+    await updatePanel.locator('.update-title').innerText(),
+    new RegExp(`^Underleaf 99\\.0\\.0 is available\\. You have ${about.version.replace(/\./g, '\\.')}\\.$`)
+  )
+  // Only the Windows app that the installer installed installs it by itself
+  // (tests/e2e/update.mjs goes on from there); not, for example, a build
+  // folder, from which the installer would replace the installed app.
+  const installedCopy = packaged && (await exists(path.join(path.dirname(path.resolve(packaged)), 'Uninstall Underleaf.exe')))
+  if (process.platform === 'win32' && installedCopy) {
+    await updatePanel.locator('button:has-text("Download and install")').waitFor()
+  } else {
+    // Elsewhere the release page is where to get it.
+    await app.evaluate(({ shell }) => {
+      globalThis.openedUrls = []
+      shell.openExternal = async (url) => void globalThis.openedUrls.push(url)
+    })
+    await updatePanel.locator('button:has-text("Download")').click()
+    await until(async () => (await app.evaluate(() => globalThis.openedUrls)).length > 0, 'the release page to open')
+    assert.deepEqual(await app.evaluate(() => globalThis.openedUrls), [
+      'https://github.com/hhuang91/underleaf/releases/tag/v99.0.0'
+    ])
+  }
+  await shot(win, 'settings-updates')
   await win.click('.modal-footer >> text=Done')
+
+  // Help > Check for Updates (on macOS in the application menu), when the
+  // latest version is this one.
+  await updates.offer({ version: about.version })
+  await app.evaluate(({ Menu }) => {
+    const find = (items) => {
+      for (const item of items) {
+        if (item.label === 'Check for Updates…') return item
+        const inner = item.submenu ? find(item.submenu.items) : null
+        if (inner) return inner
+      }
+      return null
+    }
+    find(Menu.getApplicationMenu()?.items ?? [])?.click()
+  })
+  const updateDialog = win.locator('.modal[aria-label="Updates"]')
+  await updateDialog.locator('.update-panel[data-state="latest"]').waitFor()
+  assert.equal(await updateDialog.locator('.update-title').innerText(), `Underleaf ${about.version} is the latest version.`)
+  // Each request carried an id of its own (electron-updater would send the
+  // same one every time), and none was kept.
+  const ids = updates.requests.filter((r) => /^latest/.test(r.path)).map((r) => r.headers['x-user-staging-id'])
+  assert.equal(ids.length, 2)
+  assert.ok(ids.every((id) => /^[0-9a-f-]{36}$/.test(id ?? '')) && ids[0] !== ids[1], 'no lasting id goes with a check')
+  assert.equal(await exists(path.join(tmp, 'user-data', '.updaterId')), false)
+  // When the server cannot be reached, the dialog says so and leads to the releases.
+  await updates.close()
+  await updateDialog.locator('button:has-text("Check again")').click()
+  await updateDialog.locator('.update-panel[data-state="error"]').waitFor()
+  assert.match(await updateDialog.locator('.update-panel .hint').innerText(), /could not be reached/)
+  await shot(win, 'update-error')
+  await updateDialog.locator('.modal-footer >> text=Close').click()
+  await win.waitForFunction(() => !document.querySelector('.modal'))
 
   // Searching filters the list; a project can be copied and deleted from here.
   await win.fill('.dash-search input', 'no such project')
@@ -1181,5 +1254,6 @@ try {
 } finally {
   await app.close().catch(() => undefined)
   await llm.close().catch(() => undefined)
+  await updates.close().catch(() => undefined)
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
 }

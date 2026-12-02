@@ -11,7 +11,8 @@ import {
   mdiFolderZipOutline,
   mdiHistory,
   mdiKeyboardOutline,
-  mdiOpenInNew
+  mdiOpenInNew,
+  mdiUpdate
 } from '@mdi/js'
 import {
   COMPILERS,
@@ -34,6 +35,7 @@ import { errorMessage, isMac, MOD } from '../lib/util'
 import { notifyError, useApp, useSettings } from '../stores/app'
 import { useAssistant } from '../stores/assistant'
 import { useIde } from '../stores/ide'
+import { useUpdates } from '../stores/updates'
 
 function texFiles(nodes: FileNode[], out: string[] = []): string[] {
   for (const n of nodes) {
@@ -449,6 +451,17 @@ export function MenuDrawer(props: MenuDrawerProps): React.JSX.Element {
           >
             <Icon path={mdiOpenInNew} />
             LaTeX Documentation
+          </button>
+          <button
+            type="button"
+            className="drawer-link"
+            onClick={() => {
+              props.onClose()
+              useUpdates.getState().showDialog()
+            }}
+          >
+            <Icon path={mdiUpdate} />
+            Check for Updates…
           </button>
         </div>
       </aside>

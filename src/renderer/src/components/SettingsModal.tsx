@@ -5,6 +5,7 @@ import { useApp, useSettings } from '../stores/app'
 import { AssistantSettings } from './AssistantSettings'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
+import { UpdatePanel } from './UpdatePanel'
 
 /** One-line description of what will compile documents with the current settings. */
 export function engineSummary(tex: TexStatus | null, backend: EngineBackend): { ok: boolean; text: string } {
@@ -204,6 +205,12 @@ export function SettingsModal({ onClose, insideProject }: SettingsModalProps): R
       </section>
 
       <AssistantSettings />
+
+      <section className="settings-section">
+        <h3>Updates</h3>
+        <UpdatePanel />
+        <div className="hint">Underleaf looks for a new version only when you ask it to.</div>
+      </section>
     </Modal>
   )
 }

@@ -57,7 +57,8 @@ export const CHANNELS = {
   ],
   history: ['list', 'save', 'changes', 'file', 'restore'],
   assistant: ['models', 'detect', 'check', 'complete', 'proofread', 'cancel', 'setKey', 'keyStatus'],
-  pdfWindow: ['open', 'close']
+  pdfWindow: ['open', 'close'],
+  updates: ['status', 'check', 'download', 'cancel', 'install']
 } as const
 
 export type ChannelNamespace = keyof typeof CHANNELS
@@ -69,6 +70,8 @@ export const EVENTS = {
   historyChanged: 'event:history-changed',
   /** The answer so far of a proofreading request. */
   assistantProgress: 'event:assistant-progress',
+  /** Where "Check for Updates" stands now (an UpdateStatus). */
+  updateStatus: 'event:update-status',
   menuCommand: 'event:menu-command',
   flushRequest: 'event:flush-request',
   flushDone: 'event:flush-done',

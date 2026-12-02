@@ -22,6 +22,7 @@ import type {
   RestoreResult,
   SourceLocation,
   TexStatus,
+  UpdateStatus,
   VersionChange,
   VersionFile,
   VersionInfo,
@@ -242,5 +243,23 @@ export interface UnderleafApi {
      */
     post(message: ToPdfWindow | FromPdfWindow): void
     onMessage(cb: (message: ToPdfWindow | PdfWindowEvent) => void): () => void
+  }
+  /** Updates, only when the user asks for them (see src/main/updates.ts). */
+  updates: {
+    status(): Promise<UpdateStatus>
+    /** Asks GitHub for the latest release. Resolves with the outcome. */
+    check(): Promise<UpdateStatus>
+    /**
+     * Starts downloading the version that the last check found, where the app
+     * installs updates itself. Progress arrives through `onStatus`.
+     */
+    download(): Promise<void>
+    cancel(): Promise<void>
+    /**
+     * Quits the app the usual way (saving everything); once it has quit, the
+     * downloaded version is installed and started.
+     */
+    install(): Promise<void>
+    onStatus(cb: (status: UpdateStatus) => void): () => void
   }
 }

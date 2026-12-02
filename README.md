@@ -265,6 +265,23 @@ The builds are not signed with a paid developer certificate unless you add one
   Terminal; in the first case **System Settings → Privacy & Security →
   Open Anyway** works as well.
 
+### Updates
+
+Underleaf looks for a new version only when you ask it to: **Help → Check
+for Updates…** (on macOS in the **Underleaf** menu), **Menu → Check for
+Updates…** inside a project, or **Settings → Updates**. The check asks GitHub
+which release is the latest; nothing about you or your projects goes with it.
+
+- **Windows, installed with the installer:** **Download and install** fetches
+  the new version and checks it against the checksum published with it.
+  **Restart now** installs it and starts it; if you would rather not restart,
+  it is installed the next time you quit. Your projects and settings stay as
+  they are.
+- **macOS, and the portable Windows app:** you are told about the new version
+  and taken to its release page, to download it as above. (macOS installs
+  updates by itself only when they are signed with an Apple Developer ID,
+  which these builds are not.)
+
 ## Building from source
 
 Requirements: [Node.js](https://nodejs.org/) 22.12 or newer.
@@ -300,6 +317,12 @@ The end-to-end test keeps to a temporary folder: settings, projects, build
 files and even its "trash" live there, so it never touches your own projects
 or your recycle bin.
 
+Updates on Windows have a test of their own, `tests/e2e/update.mjs`: the
+installed app downloads a newer build from a local server and installs it.
+That replaces the Underleaf installed on the machine, so the test runs only
+when told to (CI does, on machines that are thrown away afterwards); do not
+run it on a computer where you use Underleaf.
+
 The tests use a small fake engine so they run anywhere. To also exercise the
 real one:
 
@@ -327,6 +350,7 @@ src/main/        Electron main process
   history.ts       versions of a project, kept in git
   assistant.ts     the writing assistant's requests to the model server
   pdfWindow.ts     the PDF window, and the messages between it and the main window
+  updates.ts       "Check for Updates", and installing them on Windows
   compile/         build mirror, engines, log parser, SyncTeX reader
 src/preload/     the bridge exposed to the UI as window.api
 src/renderer/    React UI (dashboard, editor, PDF viewer)

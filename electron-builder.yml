@@ -3,6 +3,9 @@
 #   npm run dist:win   -> dist/Underleaf-<version>-windows-x64-setup.exe      (installer)
 #                         dist/Underleaf-<version>-windows-x64-portable.exe   (no installation)
 #   npm run dist:mac   -> dist/Underleaf-<version>-mac-<arch>.dmg / .zip      (run on macOS)
+#
+# Next to them: latest.yml / latest-mac.yml and *.blockmap, which describe the
+# release for "Check for Updates" and belong in the GitHub release as well.
 
 appId: app.underleaf.desktop
 productName: Underleaf
@@ -20,6 +23,14 @@ files:
   - "!**/*.map"
 
 asar: true
+
+# Where "Check for Updates" looks for new versions (src/main/updates.ts): the
+# GitHub releases, which CI publishes (.github/workflows/build.yml). The app
+# only looks when the user asks it to.
+publish:
+  provider: github
+  owner: hhuang91
+  repo: underleaf
 
 # The interface is English only; shipping one Chromium locale instead of all
 # of them saves about 45 MB.

@@ -109,6 +109,30 @@ export interface AppSettings {
   pdfWindowBounds: WindowBounds | null
 }
 
+// ---------------------------------------------------------------- updates
+
+/**
+ * How a new version gets onto this computer: 'install' when the app installs
+ * it itself (the Windows app that the installer installed); otherwise the
+ * user downloads it: a disk image ('mac'), the portable Windows app
+ * ('portable'), or whatever this build came from ('manual').
+ */
+export type UpdateMode = 'install' | 'mac' | 'portable' | 'manual'
+
+/** Where "Check for Updates" stands. */
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  /** No newer version; `version` is the latest one there is. */
+  | { state: 'latest'; version: string }
+  /** `page` is the release's page, with its notes and files. */
+  | { state: 'available'; version: string; mode: UpdateMode; page: string }
+  | { state: 'downloading'; version: string; percent: number }
+  /** Downloaded: installed when the app restarts for it, or the next time it quits. */
+  | { state: 'ready'; version: string }
+  /** `page`: where to get the new version by hand. */
+  | { state: 'error'; during: 'check' | 'download' | 'install'; message: string; page: string }
+
 export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends ReadonlyArray<unknown>
     ? T[K]

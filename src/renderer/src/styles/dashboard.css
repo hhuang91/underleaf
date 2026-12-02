@@ -550,3 +550,44 @@
 .assistant-check.failed {
   color: var(--red-50);
 }
+
+/* Updates (Settings, and the dialog of Help > Check for Updates) */
+
+.update-status {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.update-status > .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.update-status .update-ok {
+  color: var(--green-50);
+}
+.update-status .update-error {
+  color: var(--red-50);
+}
+.update-text {
+  flex: 1;
+  min-width: 0;
+}
+.update-title {
+  font-weight: 600;
+}
+.update-text .hint {
+  margin-top: 2px;
+}
+
+.update-progress {
+  height: 6px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--neutral-20);
+}
+.update-progress > div {
+  height: 100%;
+  background: var(--green-50);
+  transition: width 0.2s;
+}

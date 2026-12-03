@@ -16,13 +16,25 @@ directories:
   buildResources: build
 
 # Everything the app needs at runtime is bundled into out/ by electron-vite,
-# so no node_modules are shipped.
+# except node-pty (the terminals' pseudo-terminals), the one package under
+# `dependencies`: native code cannot be bundled, so it ships as files.
 files:
   - out/**
   - package.json
   - "!**/*.map"
+  # Of node-pty only what runs: not its sources, build files or debug symbols.
+  - "!node_modules/node-pty/{src,deps,scripts,third_party,typings,build}/**"
+  - "!node_modules/node-pty/binding.gyp"
+  - "!node_modules/node-pty/**/*.{pdb,test.js}"
+  # Headers for building node-pty, which comes built.
+  - "!node_modules/node-addon-api/**"
 
 asar: true
+# node-pty's native code and helper programs cannot run from inside the
+# archive. It comes built for Windows and macOS, so nothing is rebuilt.
+asarUnpack:
+  - node_modules/node-pty/**
+npmRebuild: false
 
 # Where "Check for Updates" looks for new versions (src/main/updates.ts): the
 # GitHub releases, which CI publishes (.github/workflows/build.yml). The app
@@ -64,6 +76,10 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
+  files:
+    - "!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**"
+    # A newer ConPTY of node-pty's own, used only when asked for: the app uses Windows' own.
+    - "!node_modules/node-pty/prebuilds/*/conpty/**"
 
 nsis:
   # One click: double-click the installer and the app starts, no wizard and no
@@ -84,6 +100,8 @@ mac:
     - target: zip
       arch: [arm64, x64]
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  files:
+    - "!node_modules/node-pty/prebuilds/win32-*/**"
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist

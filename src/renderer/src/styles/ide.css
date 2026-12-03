@@ -36,6 +36,9 @@
 body.resizing {
   cursor: col-resize;
 }
+body.resizing.resizing-rows {
+  cursor: row-resize;
+}
 body.resizing * {
   user-select: none !important;
   pointer-events: none;
@@ -630,7 +633,44 @@ body.resizing .splitter {
 }
 .editor-notice .btn {
   flex: none;
+}
+.editor-notice .btn-secondary,
+.editor-notice .btn-ghost {
   background: #fff;
+}
+
+/* Another program changed the open file while it had unsaved edits. */
+.conflict-notice {
+  flex-wrap: wrap;
+}
+/* In a narrow editor the buttons go below the text rather than squeeze it. */
+.conflict-notice span {
+  flex: 1 1 18rem;
+}
+.conflict-legend {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.conflict-removed {
+  color: var(--red-50);
+  font-weight: 600;
+}
+.conflict-added {
+  color: var(--green-60);
+  font-weight: 600;
+}
+.conflict-diff {
+  height: min(60vh, 560px);
+  overflow: hidden;
+  border: 1px solid var(--neutral-20);
+  border-radius: var(--radius);
+}
+.conflict-diff .cm-editor {
+  height: 100%;
+}
+.conflict-diff .cm-content {
+  user-select: text;
+  cursor: text;
 }
 
 .editor-host {
@@ -1778,4 +1818,100 @@ body.resizing .splitter {
   .history-timeline {
     width: 252px;
   }
+}
+
+/* ------------------------------------------------------------ terminal */
+
+/* The editor column: the editor, and the terminal under it. */
+.ide-editor {
+  flex-direction: column;
+}
+.ide-editor > .editor-pane {
+  min-height: 0;
+}
+
+.splitter.horizontal {
+  cursor: row-resize;
+}
+.terminal-splitter {
+  flex: none;
+  height: 5px;
+  background: var(--splitter-bg);
+}
+
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  /* In a window made smaller, the editor keeps some room. */
+  max-height: calc(100% - 125px);
+}
+
+.terminal-tabs {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  height: 32px;
+  padding: 0 6px;
+  background: var(--side-bg);
+  color: var(--side-fg);
+  border-bottom: 1px solid var(--side-border);
+}
+.terminal-tabs .icon-btn {
+  color: inherit;
+}
+.terminal-tabs .icon-btn:hover:not(:disabled) {
+  background: var(--side-hover);
+}
+.terminal-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 6px;
+  min-width: 0;
+  max-width: 200px;
+  height: 26px;
+  padding: 0 2px 0 10px;
+  border-radius: var(--radius);
+  color: var(--side-fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.terminal-tab:hover,
+.terminal-tab.active {
+  background: var(--side-hover);
+}
+.terminal-tab.active {
+  color: var(--side-fg);
+}
+.terminal-tab.ended span {
+  text-decoration: line-through;
+}
+.terminal-tab .icon-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.terminal-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #1b222c;
+}
+.theme-light .terminal-host {
+  background: #ffffff;
+}
+.terminal-view {
+  position: absolute;
+  inset: 4px 0 0 8px;
+}
+.terminal-view.hidden {
+  display: none;
+}
+
+/* The toolbar button of a panel that is open. */
+.editor-toolbar .icon-btn.active {
+  background: var(--neutral-20);
 }

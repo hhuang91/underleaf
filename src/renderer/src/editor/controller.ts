@@ -56,6 +56,11 @@ export interface EditorEvents {
   onDirty(): void
   onSaved(path: string): void
   onSaveError(path: string, message: string): void
+  /**
+   * Another program changed the open file while it had unsaved edits (path),
+   * or that is settled again (null). Nothing is saved until it is.
+   */
+  onConflict(path: string | null): void
   onCursor(line: number): void
   onOutline(items: OutlineItem[]): void
   onRecompile(): void
@@ -95,6 +100,10 @@ interface DocMeta {
   eol: '\n' | '\r\n'
   dirty: boolean
   readOnly: boolean
+  /** Fingerprint of the file on disk that the document was last read from or saved to. */
+  base: string | null
+  /** The file on disk changed while there were unsaved edits: saving waits for the user. */
+  conflict: boolean
 }
 
 const DEFAULT_SETTINGS: EditorSettings = {
@@ -148,6 +157,7 @@ class EditorController {
     onDirty: () => undefined,
     onSaved: () => undefined,
     onSaveError: () => undefined,
+    onConflict: () => undefined,
     onCursor: () => undefined,
     onOutline: () => undefined,
     onRecompile: () => undefined
@@ -300,6 +310,7 @@ class EditorController {
   /** Starts a fresh session for a project (or none). */
   reset(projectId: string | null): void {
     this.cancelTimers()
+    if (this.meta?.conflict) this.events.onConflict(null)
     this.projectId = projectId
     this.meta = null
     this.pending = null
@@ -361,8 +372,10 @@ class EditorController {
   /**
    * Shows a text file. Undo history and cursor survive switching back and
    * forth. A read-only document cannot be changed until `makeEditable`.
+   * `hash` identifies the file on disk that `content` was read from.
    */
-  show(path: string, content: string, eol: '\n' | '\r\n', readOnly = false): void {
+  show(path: string, content: string, eol: '\n' | '\r\n', readOnly = false, hash: string | null = null): void {
+    if (this.meta?.conflict) this.events.onConflict(null)
     this.stashCurrent()
     const saved = this.stash.get(path)
     const extensions = this.extensions(path, readOnly)
@@ -372,7 +385,7 @@ class EditorController {
     } else {
       state = EditorState.create({ doc: content, extensions })
     }
-    this.meta = { path, eol, dirty: false, readOnly }
+    this.meta = { path, eol, dirty: false, readOnly, base: hash, conflict: false }
     this.lastCursorLine = 0
     this.revisionCounter++
     this.pendingScroll = { top: saved?.scrollTop ?? 0 }
@@ -389,6 +402,7 @@ class EditorController {
   hide(): void {
     this.stashCurrent()
     this.cancelTimers()
+    if (this.meta?.conflict) this.events.onConflict(null)
     this.meta = null
     this.pending = null
     this.pendingScroll = null
@@ -519,7 +533,9 @@ class EditorController {
     }
     const meta = this.meta
     const state = this.view?.state ?? this.pending
-    if (meta && meta.dirty && !meta.readOnly && state && this.projectId) {
+    // While another program's changes to the file wait for the user's
+    // decision, nothing is written over them.
+    if (meta && meta.dirty && !meta.readOnly && !meta.conflict && state && this.projectId) {
       const projectId = this.projectId
       const { path, eol } = meta
       const text = state.doc.toString()
@@ -527,7 +543,17 @@ class EditorController {
       this.revisionCounter++
       this.writeChain = this.writeChain.then(async () => {
         try {
-          await window.api.files.write(projectId, path, text, eol)
+          const result = await window.api.files.write(projectId, path, text, eol, meta.base, false)
+          if (result.conflict) {
+            if (this.meta === meta) {
+              meta.dirty = true
+              meta.conflict = true
+              this.revisionCounter++
+              this.events.onConflict(path)
+            }
+            return
+          }
+          meta.base = result.hash
           this.events.onSaved(path)
         } catch (err) {
           // Still the same document: what it holds is not on disk.
@@ -550,16 +576,86 @@ class EditorController {
   }
 
   /**
-   * The file changed on disk (another editor, git, a sync client). Unsaved
-   * local edits win; otherwise the new content is merged in without moving
-   * the cursor more than necessary. The change can be undone like any other.
+   * The file changed on disk (another editor, git, a sync client, a program
+   * run in the terminal). The new content is merged in without moving the
+   * cursor more than necessary, and can be undone like any other change.
+   * Unsaved local edits stay as they are instead; saving them finds the file
+   * changed and waits for the user (see `onConflict`). `hash` identifies the
+   * file as read, `eol` the line endings it now has.
    */
-  externalChange(path: string, content: string): void {
+  externalChange(path: string, content: string, hash: string, eol: '\n' | '\r\n'): void {
     if (this.meta?.path !== path || !this.view) {
       this.stash.delete(path)
       return
     }
     if (this.meta.dirty) return
+    this.meta.base = hash
+    this.meta.eol = eol
+    this.replaceWith(content)
+  }
+
+  /** The open file changed on disk while it had unsaved edits (see `onConflict`). */
+  get inConflict(): boolean {
+    return this.meta?.conflict ?? false
+  }
+
+  /** The text of the open document, or null when none is open. */
+  get text(): string | null {
+    if (!this.meta) return null
+    return (this.view?.state ?? this.pending)?.doc.toString() ?? null
+  }
+
+  /**
+   * Settles a conflict: 'mine' writes the editor's version over the file
+   * (what was on disk is kept as a version first, where it can be); 'theirs'
+   * takes the file as it is on disk into the editor, as an edit that Undo
+   * takes back. Resolves with whether the version that is not kept can be had
+   * back: for 'mine', whether History holds what was on disk.
+   */
+  async resolveConflict(choice: 'mine' | 'theirs'): Promise<boolean> {
+    const meta = this.meta
+    const projectId = this.projectId
+    if (!meta || !projectId || !this.view) throw new Error('the file is no longer open')
+    if (!meta.conflict) return true
+    await this.writeChain
+    const view = this.view
+    if (!view || this.meta !== meta) throw new Error('the file is no longer open')
+    const { path, eol } = meta
+    if (choice === 'mine') {
+      const text = view.state.doc.toString()
+      const revision = this.revisionCounter
+      const result = await window.api.files.write(projectId, path, text, eol, null, true)
+      const kept = result.kept ?? false
+      if (this.meta !== meta) return kept
+      meta.base = result.hash
+      meta.conflict = false
+      // Typed while that was being written: still to be saved.
+      meta.dirty = this.revisionCounter !== revision
+      this.revisionCounter++
+      this.events.onConflict(null)
+      this.events.onSaved(path)
+      if (meta.dirty) this.scheduleSave()
+      return kept
+    }
+    const res = await window.api.files.read(projectId, path)
+    if (this.meta !== meta) throw new Error('the file is no longer open')
+    if (res.kind !== 'text') {
+      throw new Error('the file on disk is now one the editor cannot show (too large, or not text)')
+    }
+    meta.base = res.hash
+    meta.eol = res.eol
+    meta.conflict = false
+    meta.dirty = false
+    this.replaceWith(res.content)
+    this.revisionCounter++
+    this.events.onConflict(null)
+    this.events.onSaved(path)
+    return true
+  }
+
+  /** Puts `content` in place of the document, changing as little as possible. */
+  private replaceWith(content: string): void {
+    if (!this.view) return
     const current = this.view.state.doc.toString()
     if (current === content) return
     let start = 0
@@ -605,6 +701,8 @@ class EditorController {
             lintC.reconfigure(this.lint(next))
           ]
         })
+        // A choice that is still to be made goes with the file.
+        if (this.meta.conflict) this.events.onConflict(next)
       }
     }
   }
@@ -614,6 +712,8 @@ class EditorController {
       if (key === path || key.startsWith(path + '/')) this.stash.delete(key)
     }
     if (this.meta && (this.meta.path === path || this.meta.path.startsWith(path + '/'))) {
+      // The file is gone, and with it the choice between two versions of it.
+      if (this.meta.conflict) this.events.onConflict(null)
       this.cancelTimers()
       this.meta = null
       this.pending = null

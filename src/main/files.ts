@@ -1,9 +1,10 @@
 // File-system operations inside a project folder. No Electron imports here so
 // the module can be unit-tested under plain Node.
 
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { FileNode, ImportFilesResult, ReadFileResult } from '@shared/types'
+import type { FileNode, ImportFilesResult, ReadFileResult, WriteFileResult } from '@shared/types'
 import { IGNORED_NAMES, kindOfFile } from '@shared/fileTypes'
 import {
   exists,
@@ -235,8 +236,14 @@ export async function readProjectFile(root: string, rel: string): Promise<ReadFi
     eol,
     mtimeMs: st.mtimeMs,
     size: st.size,
-    transcoded
+    transcoded,
+    hash: fingerprint(buf)
   }
+}
+
+/** Identifies the content of a file, to tell whether another program has changed it. */
+export function fingerprint(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex')
 }
 
 export async function readProjectBinary(root: string, rel: string): Promise<Buffer> {
@@ -248,26 +255,50 @@ export async function readProjectBinary(root: string, rel: string): Promise<Buff
   return fs.readFile(abs)
 }
 
+/**
+ * Writes a text file. With `base`, the fingerprint of the file that the new
+ * content was made from, nothing is written when the file on disk is no
+ * longer that one: another program changed it in the meantime, and writing
+ * would throw its changes away. A file that is gone is written again.
+ */
 export async function writeProjectFile(
   root: string,
   rel: string,
   content: string,
-  eol: '\n' | '\r\n'
-): Promise<number> {
+  eol: '\n' | '\r\n',
+  base: string | null = null
+): Promise<WriteFileResult> {
   const abs = resolveInside(root, rel)
   if (samePath(abs, root)) throw new Error('Invalid path')
   await requireRoot(root)
   await assertContained(root, path.dirname(abs))
-  const data = eol === '\r\n' ? content.replace(/\n/g, '\r\n') : content
+  const data = Buffer.from(eol === '\r\n' ? content.replace(/\n/g, '\r\n') : content, 'utf8')
+  if (base !== null) {
+    let current: Buffer | null
+    try {
+      // Read the way it is written: another program may hold it for a moment.
+      current = await retryWhileLocked(() => fs.readFile(abs))
+    } catch (err) {
+      // Only a file that is gone is written without the check; one that cannot
+      // be read now (another program is writing it, say) is tried again later.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(describeWriteError(err))
+      current = null
+    }
+    if (current) {
+      const hash = fingerprint(current)
+      // Changed to exactly this (the same edit made twice, say): nothing to lose, nothing to write.
+      if (hash !== base) return current.equals(data) ? { conflict: false, hash } : { conflict: true, hash }
+    }
+  }
   try {
     await fs.mkdir(path.dirname(abs), { recursive: true })
     // Written in place rather than through a temporary file: that keeps links,
     // permissions and other programs' handles on the file intact.
-    await retryWhileLocked(() => fs.writeFile(abs, data, 'utf8'))
+    await retryWhileLocked(() => fs.writeFile(abs, data))
   } catch (err) {
     throw new Error(describeWriteError(err))
   }
-  return (await fs.stat(abs)).mtimeMs
+  return { conflict: false, hash: fingerprint(data) }
 }
 
 /** Says in plain words why a file could not be written. */

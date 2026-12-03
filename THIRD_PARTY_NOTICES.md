@@ -18,6 +18,8 @@ installed with the app and opens from **Help → Open-Source Licenses**.
 | [CodeMirror 6](https://codemirror.net/) and [Lezer](https://lezer.codemirror.net/) | Source editor, comparison of versions | MIT |
 | [isomorphic-git](https://isomorphic-git.org/), [ignore](https://github.com/kaelzhang/node-ignore) | Version history (reading and writing the git repository of a project, and git's rules for which files to leave out) | MIT |
 | [@replit/codemirror-vim](https://github.com/replit/codemirror-vim), [@replit/codemirror-emacs](https://github.com/replit/codemirror-emacs) | Optional key bindings | MIT |
+| [xterm.js](https://xtermjs.org/) (`@xterm/xterm`, with its fit and web-links add-ons) | Terminal (the screen) | MIT |
+| [node-pty](https://github.com/microsoft/node-pty), with [winpty](https://github.com/rprichard/winpty) on Windows | Terminal (running the shell in a pseudo-terminal; native code and helper programs) | MIT |
 | [React](https://react.dev/) | User interface | MIT |
 | [Zustand](https://github.com/pmndrs/zustand) | State management | MIT |
 | [yauzl](https://github.com/thejoshwolfe/yauzl), [yazl](https://github.com/thejoshwolfe/yazl) | Reading and writing zip archives | MIT |

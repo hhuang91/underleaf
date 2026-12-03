@@ -49,7 +49,15 @@ import { exists, isInside, resolveInside, samePath, toPosix, writeFileAtomic } f
 const deflate = promisify(zlib.deflate)
 
 /** Why the app saved a version by itself. */
-export type AutoReason = 'open' | 'edits' | 'close' | 'before-restore' | 'before-import' | 'after-import'
+export type AutoReason =
+  | 'open'
+  | 'edits'
+  | 'close'
+  | 'before-restore'
+  | 'before-import'
+  | 'after-import'
+  /** Another program changed a file that the editor's version is about to replace. */
+  | 'before-overwrite'
 
 export interface HistoryDeps {
   settings(): HistorySettings
@@ -174,7 +182,8 @@ const LABELS: Record<AutoReason, (detail: string, first: boolean) => string> = {
   close: () => 'On closing the project',
   'before-restore': () => 'Before restoring an earlier version',
   'before-import': (d) => `Before updating from ${d || 'an archive'}`,
-  'after-import': (d) => `Updated from ${d || 'an archive'}`
+  'after-import': (d) => `Updated from ${d || 'an archive'}`,
+  'before-overwrite': (d) => `${d || 'A file'} as changed outside Underleaf`
 }
 
 /** The versions that are made in the ordinary course of work, as opposed to safety copies. */
@@ -1166,7 +1175,7 @@ export class HistoryManager {
     // Nothing to keep when the newest version already is what is in the folder
     // -- unless that version is one of those that are let go of some day, and
     // this is to be the copy that something can be undone with.
-    const undo = reason === 'before-restore' || reason === 'before-import'
+    const undo = reason === 'before-restore' || reason === 'before-import' || reason === 'before-overwrite'
     if (before && this.sameFiles(before, files) && !(undo && latest?.store === 'auto')) return null
     if (!latest && files.size === 0) return null
     const label = LABELS[reason](detail, !latest)
@@ -1201,6 +1210,34 @@ export class HistoryManager {
       this.settle(dir, counted)
       if (version) this.deps.onChanged?.(repo.dir)
       return version
+    })
+  }
+
+  /**
+   * Keeps the project as a version before the editor writes over `rel`, which
+   * another program changed: the copy that "Keep mine" can be undone with.
+   * True when a version holds the file as it is now (just saved, or the newest
+   * one already did). False when none can: versions are off for a project
+   * without a history, the repository is one Underleaf leaves alone, or the
+   * file is one that versions leave out.
+   */
+  keepBeforeOverwrite(dir: string, rel: string): Promise<boolean> {
+    return this.queue(dir, async () => {
+      if (!(await exists(dir))) return false
+      const located = await this.locate(dir)
+      if (located.kind === 'unsupported') return false
+      let repo: Repo
+      if (located.kind === 'repo') repo = located.repo
+      else if (!this.deps.settings().auto) return false
+      else repo = await this.create(dir)
+      const counted = this.counted(dir)
+      const state = await this.look(repo)
+      const wanted = fold(toPosix(rel))
+      if (![...state.files.keys()].some((file) => fold(file) === wanted)) return false
+      const version = await this.saveState(repo, state, 'before-overwrite', rel)
+      this.settle(dir, counted)
+      if (version) this.deps.onChanged?.(repo.dir)
+      return true
     })
   }
 

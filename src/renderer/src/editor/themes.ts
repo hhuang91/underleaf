@@ -174,7 +174,7 @@ export function themeSpec(id: string): EditorThemeSpec {
   return EDITOR_THEMES.find((x) => x.id === id) ?? EDITOR_THEMES[0]
 }
 
-const FONT_STACKS: Record<EditorFontFamily, string> = {
+export const FONT_STACKS: Record<EditorFontFamily, string> = {
   monaco: "Monaco, Menlo, 'Ubuntu Mono', Consolas, 'DejaVu Sans Mono', monospace",
   lucida: "'Lucida Console', 'Source Code Pro', 'Lucida Sans Typewriter', monospace"
 }

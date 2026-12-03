@@ -8,6 +8,8 @@ import type {
   HistoryChangedEvent,
   PdfWindowEvent,
   ProjectChangedEvent,
+  TerminalDataEvent,
+  TerminalExitEvent,
   ToPdfWindow,
   UnderleafApi
 } from '@shared/api'
@@ -82,6 +84,13 @@ const api = {
     post: (message: ToPdfWindow | FromPdfWindow) => ipcRenderer.send(EVENTS.pdfWindowPost, message),
     onMessage: (cb: (message: ToPdfWindow | PdfWindowEvent) => void) =>
       subscribe<ToPdfWindow | PdfWindowEvent>(EVENTS.pdfWindowMessage, cb)
+  },
+  terminals: {
+    ...namespace('terminals'),
+    write: (id: string, data: string) => ipcRenderer.send(EVENTS.terminalInput, id, data),
+    shown: (id: string, chars: number) => ipcRenderer.send(EVENTS.terminalShown, id, chars),
+    onData: (cb: (event: TerminalDataEvent) => void) => subscribe<TerminalDataEvent>(EVENTS.terminalData, cb),
+    onExit: (cb: (event: TerminalExitEvent) => void) => subscribe<TerminalExitEvent>(EVENTS.terminalExit, cb)
   },
   updates: {
     ...namespace('updates'),

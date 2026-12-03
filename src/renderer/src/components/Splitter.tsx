@@ -3,45 +3,61 @@ import { cx } from '../lib/util'
 
 interface SplitterProps {
   className?: string
+  /**
+   * 'vertical' (the default): a vertical divider dragged left and right.
+   * 'horizontal': a horizontal one dragged up and down.
+   */
+  orientation?: 'vertical' | 'horizontal'
   onStart: () => void
-  /** Horizontal distance from where the drag started. */
-  onDrag: (deltaX: number) => void
+  /** Distance from where the drag started, along the way the divider moves (right or down is positive). */
+  onDrag: (delta: number) => void
   onEnd: () => void
   onDoubleClick?: () => void
   children?: React.ReactNode
 }
 
-/** A vertical divider that can be dragged left and right. */
-export function Splitter({ className, onStart, onDrag, onEnd, onDoubleClick, children }: SplitterProps): React.JSX.Element {
-  const startX = useRef<number | null>(null)
+/** A divider between two panes that can be dragged to resize them. */
+export function Splitter({
+  className,
+  orientation = 'vertical',
+  onStart,
+  onDrag,
+  onEnd,
+  onDoubleClick,
+  children
+}: SplitterProps): React.JSX.Element {
+  const start = useRef<number | null>(null)
+  const rows = orientation === 'horizontal'
+  const at = (e: React.PointerEvent): number => (rows ? e.clientY : e.clientX)
+  const stop = (): void => {
+    start.current = null
+    document.body.classList.remove('resizing', 'resizing-rows')
+    onEnd()
+  }
 
   return (
     <div
-      className={cx('splitter', className)}
+      className={cx('splitter', rows && 'horizontal', className)}
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       onPointerDown={(e) => {
         if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
         e.currentTarget.setPointerCapture(e.pointerId)
-        startX.current = e.clientX
+        start.current = at(e)
         document.body.classList.add('resizing')
+        if (rows) document.body.classList.add('resizing-rows')
         onStart()
       }}
       onPointerMove={(e) => {
-        if (startX.current !== null) onDrag(e.clientX - startX.current)
+        if (start.current !== null) onDrag(at(e) - start.current)
       }}
       onPointerUp={(e) => {
-        if (startX.current === null) return
-        startX.current = null
+        if (start.current === null) return
         e.currentTarget.releasePointerCapture(e.pointerId)
-        document.body.classList.remove('resizing')
-        onEnd()
+        stop()
       }}
       onPointerCancel={() => {
-        if (startX.current === null) return
-        startX.current = null
-        document.body.classList.remove('resizing')
-        onEnd()
+        if (start.current !== null) stop()
       }}
       onDoubleClick={onDoubleClick}
     >

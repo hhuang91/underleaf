@@ -27,7 +27,8 @@ export function defaultSettings(libraryPath: string): AppSettings {
       view: 'split',
       fileTreeWidth: 240,
       editorRatio: 0.5,
-      outlineOpen: true
+      outlineOpen: true,
+      terminalHeight: 260
     },
     history: {
       auto: true,
@@ -119,6 +120,7 @@ function normalise(s: AppSettings): AppSettings {
   s.editor.fontSize = clamp(Math.round(s.editor.fontSize), 8, 32)
   s.layout.fileTreeWidth = clamp(Math.round(s.layout.fileTreeWidth), 140, 600)
   s.layout.editorRatio = clamp(s.layout.editorRatio, 0.15, 0.85)
+  s.layout.terminalHeight = clamp(Math.round(s.layout.terminalHeight), 80, 2000)
   s.history.editsPerVersion = clamp(Math.round(s.history.editsPerVersion), 1, 1000)
   s.history.editPauseSeconds = clamp(Math.round(s.history.editPauseSeconds), 1, 600)
   s.assistant.url = s.assistant.url.trim().slice(0, 2000)

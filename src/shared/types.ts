@@ -40,6 +40,8 @@ export interface LayoutSettings {
   /** Fraction (0..1) of the editor+PDF area given to the editor in split view. */
   editorRatio: number
   outlineOpen: boolean
+  /** Height in pixels of the terminal panel under the editor. */
+  terminalHeight: number
 }
 
 export interface WindowBounds {
@@ -107,6 +109,15 @@ export interface AppSettings {
   windowBounds: WindowBounds | null
   /** Where the PDF window was last ("PDF in separate window"). */
   pdfWindowBounds: WindowBounds | null
+}
+
+// -------------------------------------------------------------- terminals
+
+/** A terminal in the panel under the editor. */
+export interface TerminalInfo {
+  id: string
+  /** The shell, as its tab is named ("PowerShell", "zsh"). */
+  name: string
 }
 
 // ---------------------------------------------------------------- updates
@@ -182,6 +193,8 @@ export type ReadFileResult =
       size: number
       /** The file was not valid UTF-8 and was decoded as Latin-1. */
       transcoded: boolean
+      /** Fingerprint (SHA-256) of the bytes on disk, for `files.write`. */
+      hash: string
     }
   | {
       kind: 'image' | 'pdf' | 'binary'
@@ -189,6 +202,23 @@ export type ReadFileResult =
       mtimeMs: number
       reason?: 'too-large'
     }
+
+/** What `files.write` did. */
+export interface WriteFileResult {
+  /**
+   * The file had changed on disk since the version the edit started from
+   * (another program wrote it): nothing was written. `hash` is then what is
+   * on disk now.
+   */
+  conflict: boolean
+  /** Fingerprint of what is on disk now. */
+  hash: string
+  /**
+   * With `replace`: a version in History holds the file as it was before it
+   * was replaced. False when none could (see HistoryManager.keepBeforeOverwrite).
+   */
+  kept?: boolean
+}
 
 export type ImportResult =
   | { status: 'imported'; project: ProjectSummary; replaced: boolean }

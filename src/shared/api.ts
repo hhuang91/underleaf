@@ -21,12 +21,14 @@ import type {
   ReadFileResult,
   RestoreResult,
   SourceLocation,
+  TerminalInfo,
   TexStatus,
   UpdateStatus,
   VersionChange,
   VersionFile,
   VersionInfo,
   VersionRef,
+  WriteFileResult,
   WordCount
 } from './types'
 
@@ -49,6 +51,16 @@ export interface CompileProgressEvent {
 /** A version was added to the project's history. */
 export interface HistoryChangedEvent {
   id: string
+}
+
+export interface TerminalDataEvent {
+  id: string
+  data: string
+}
+
+export interface TerminalExitEvent {
+  id: string
+  exitCode: number
 }
 
 /** The answer so far of a proofreading request. */
@@ -156,7 +168,21 @@ export interface UnderleafApi {
     tree(id: string): Promise<FileNode[]>
     read(id: string, path: string): Promise<ReadFileResult>
     readBinary(id: string, path: string): Promise<Uint8Array>
-    write(id: string, path: string, content: string, eol: '\n' | '\r\n'): Promise<number>
+    /**
+     * Writes a text file. `base` is the fingerprint (`hash` from `read`, or
+     * from the last write) of the file that the content was made from: when
+     * another program has changed the file since, nothing is written and the
+     * result says so. `replace` writes regardless, after keeping what is on
+     * disk as a version.
+     */
+    write(
+      id: string,
+      path: string,
+      content: string,
+      eol: '\n' | '\r\n',
+      base: string | null,
+      replace: boolean
+    ): Promise<WriteFileResult>
     createFile(id: string, path: string, content: string): Promise<void>
     createFolder(id: string, path: string): Promise<void>
     rename(id: string, path: string, newName: string): Promise<string>
@@ -243,6 +269,19 @@ export interface UnderleafApi {
      */
     post(message: ToPdfWindow | FromPdfWindow): void
     onMessage(cb: (message: ToPdfWindow | PdfWindowEvent) => void): () => void
+  }
+  /** Terminals in the panel under the editor (see src/main/terminals.ts). */
+  terminals: {
+    /** Starts a shell in the project's folder. */
+    create(projectId: string, cols: number, rows: number): Promise<TerminalInfo>
+    resize(id: string, cols: number, rows: number): Promise<void>
+    kill(id: string): Promise<void>
+    /** Keys typed (or text pasted) into it. */
+    write(id: string, data: string): void
+    /** This much of its output has been shown (the shell waits when the window falls behind). */
+    shown(id: string, chars: number): void
+    onData(cb: (event: TerminalDataEvent) => void): () => void
+    onExit(cb: (event: TerminalExitEvent) => void): () => void
   }
   /** Updates, only when the user asks for them (see src/main/updates.ts). */
   updates: {

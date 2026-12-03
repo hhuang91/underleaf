@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createFile,
   createFolder,
   deleteEntry,
+  fingerprint,
   importExternalFiles,
   moveEntry,
   readProjectFile,
@@ -195,6 +196,54 @@ describe('reading and writing text', () => {
     expect(await readProjectFile(root, 'bom.tex')).toMatchObject({ content: 'hi', transcoded: false })
     await fs.writeFile(path.join(root, 'utf16.txt'), Buffer.from('﻿hi', 'utf16le'))
     expect(await readProjectFile(root, 'utf16.txt')).toMatchObject({ content: 'hi', transcoded: true })
+  })
+
+  it('does not write over a file that it cannot read to compare', async () => {
+    const file = path.join(root, 'main.tex')
+    const read = await readProjectFile(root, 'main.tex')
+    if (read.kind !== 'text') throw new Error('expected text')
+    await fs.writeFile(file, 'theirs\n')
+    // Another program has it open to write it (Windows): the read fails for a moment, or longer.
+    const busy = Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    const spy = vi.spyOn(fs, 'readFile').mockRejectedValue(busy)
+    try {
+      await expect(writeProjectFile(root, 'main.tex', 'mine\n', '\n', read.hash)).rejects.toThrow(/in use by another program/)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await fs.readFile(file, 'utf8')).toBe('theirs\n')
+  })
+
+  it('does not write over a file that another program changed', async () => {
+    const file = path.join(root, 'main.tex')
+    const read = await readProjectFile(root, 'main.tex')
+    if (read.kind !== 'text') throw new Error('expected text')
+    // Saved from what was read: fine, and the result identifies what is now there.
+    const first = await writeProjectFile(root, 'main.tex', 'mine 1\n', '\n', read.hash)
+    expect(first.conflict).toBe(false)
+    const again = await readProjectFile(root, 'main.tex')
+    expect(again.kind === 'text' && again.hash).toBe(first.hash)
+    // Another program writes the file; a save from the old state leaves it alone.
+    await fs.writeFile(file, 'theirs\n')
+    const clash = await writeProjectFile(root, 'main.tex', 'mine 2\n', '\n', first.hash)
+    expect(clash.conflict).toBe(true)
+    expect(await fs.readFile(file, 'utf8')).toBe('theirs\n')
+    const theirs = await readProjectFile(root, 'main.tex')
+    expect(theirs.kind === 'text' && theirs.hash).toBe(clash.hash)
+    // Changed to just what the editor has: no clash.
+    await fs.writeFile(file, 'same edit\n')
+    const same = await writeProjectFile(root, 'main.tex', 'same edit\n', '\n', first.hash)
+    expect(same).toEqual({ conflict: false, hash: fingerprint(Buffer.from('same edit\n')) })
+    // Line endings count as they are on disk.
+    const crlf = await writeProjectFile(root, 'main.tex', 'a\nb\n', '\r\n', same.hash)
+    expect(crlf.conflict).toBe(false)
+    const back = await readProjectFile(root, 'main.tex')
+    expect(back.kind === 'text' && back.hash).toBe(crlf.hash)
+    // Without a base (the user chose to replace it), and for a file that is gone, it is written.
+    expect((await writeProjectFile(root, 'main.tex', 'replaced\n', '\n', null)).conflict).toBe(false)
+    await fs.rm(file)
+    expect((await writeProjectFile(root, 'main.tex', 'back again\n', '\n', crlf.hash)).conflict).toBe(false)
+    expect(await fs.readFile(file, 'utf8')).toBe('back again\n')
   })
 
   it('does not treat binary data as text', async () => {

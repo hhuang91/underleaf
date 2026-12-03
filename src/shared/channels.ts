@@ -58,7 +58,8 @@ export const CHANNELS = {
   history: ['list', 'save', 'changes', 'file', 'restore'],
   assistant: ['models', 'detect', 'check', 'complete', 'proofread', 'cancel', 'setKey', 'keyStatus'],
   pdfWindow: ['open', 'close'],
-  updates: ['status', 'check', 'download', 'cancel', 'install']
+  updates: ['status', 'check', 'download', 'cancel', 'install'],
+  terminals: ['create', 'resize', 'kill']
 } as const
 
 export type ChannelNamespace = keyof typeof CHANNELS
@@ -70,6 +71,14 @@ export const EVENTS = {
   historyChanged: 'event:history-changed',
   /** The answer so far of a proofreading request. */
   assistantProgress: 'event:assistant-progress',
+  /** Renderer -> main: keys typed into a terminal. */
+  terminalInput: 'event:terminal-input',
+  /** Renderer -> main: how much of a terminal's output the window has shown (flow control). */
+  terminalShown: 'event:terminal-shown',
+  /** Output of a terminal. */
+  terminalData: 'event:terminal-data',
+  /** A terminal's shell ended. */
+  terminalExit: 'event:terminal-exit',
   /** Where "Check for Updates" stands now (an UpdateStatus). */
   updateStatus: 'event:update-status',
   menuCommand: 'event:menu-command',

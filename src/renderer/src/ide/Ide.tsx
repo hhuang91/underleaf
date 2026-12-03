@@ -19,11 +19,12 @@ import { SettingsModal } from '../components/SettingsModal'
 import { Splitter } from '../components/Splitter'
 import { editor } from '../editor/controller'
 import { deferMenuCommand, useMenuCommands } from '../lib/menuBus'
-import { cx, errorMessage, isMac } from '../lib/util'
+import { baseName, cx, errorMessage, isMac } from '../lib/util'
 import { notifyError, useApp, useSettings } from '../stores/app'
 import { useAssistant } from '../stores/assistant'
 import { useHistory } from '../stores/history'
 import { useIde } from '../stores/ide'
+import { useTerminals } from '../stores/terminals'
 import { EditorPane } from './EditorPane'
 import { FileTree } from './FileTree'
 import { HistoryView, SaveVersionModal } from './HistoryView'
@@ -32,8 +33,10 @@ import { Outline } from './Outline'
 import { servePdfWindow } from './pdfLink'
 import { CompileButton, PdfPane } from './PdfPane'
 import { ProofreadModal } from './ProofreadModal'
+import { TerminalPanel, toggleTerminal } from './TerminalPanel'
+import { isTerminalKey } from './terminalViews'
 
-type IdeModal = 'hotkeys' | 'word-count' | 'settings' | 'unsaved' | 'save-version' | null
+type IdeModal = 'hotkeys' | 'word-count' | 'settings' | 'unsaved' | 'save-version' | 'terminals' | null
 
 function ProjectName(): React.JSX.Element {
   const name = useIde((s) => s.summary?.name ?? '')
@@ -89,7 +92,16 @@ function ProjectName(): React.JSX.Element {
 function SaveIndicator(): React.JSX.Element | null {
   const saveState = useIde((s) => s.saveState)
   const hasText = useIde((s) => s.open?.kind === 'text')
+  const conflict = useIde((s) => s.conflict !== null && s.conflict === s.open?.path)
   if (!hasText) return null
+  if (conflict) {
+    return (
+      <span className="save-indicator error" title="The file was changed outside Underleaf: choose which version to keep">
+        <Icon path={mdiAlertCircleOutline} size={16} />
+        Not saved
+      </span>
+    )
+  }
   if (saveState === 'error') {
     return (
       <span className="save-indicator error" title="The last change could not be written to disk">
@@ -114,6 +126,7 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
   const loading = useIde((s) => s.loading)
   const loadError = useIde((s) => s.loadError)
   const pdfDetached = useIde((s) => s.pdfDetached)
+  const conflict = useIde((s) => s.conflict)
   const historyOpen = useHistory((s) => s.open)
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -122,15 +135,24 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
   // Pane sizes follow the pointer locally and are persisted when a drag ends.
   const [treeWidth, setTreeWidth] = useState(settings.layout.fileTreeWidth)
   const [ratio, setRatio] = useState(settings.layout.editorRatio)
-  const dragStart = useRef({ treeWidth: 0, ratio: 0 })
+  const [terminalHeight, setTerminalHeight] = useState(settings.layout.terminalHeight)
+  const dragStart = useRef({ treeWidth: 0, ratio: 0, terminalHeight: 0 })
   const contentRef = useRef<HTMLDivElement>(null)
+  const editorColumnRef = useRef<HTMLDivElement>(null)
+  const terminalOpen = useTerminals((s) => s.open)
+  /** Where to go once the user agreed to end the terminals: the menu command to run there. */
+  const leaveAfterTerminals = useRef<string | undefined>(undefined)
   const view = settings.layout.view
   // With the PDF in a window of its own, the editor has this one to itself.
   const layout: LayoutView = pdfDetached ? 'editor' : view
 
   useEffect(() => {
     // A rename gives the project a new id while it stays loaded; only load on a real switch.
-    if (useIde.getState().projectId !== projectId) void useIde.getState().load(projectId)
+    if (useIde.getState().projectId !== projectId) {
+      // The terminals belong to the project that was open (they are in its folder).
+      useTerminals.getState().closeAll()
+      void useIde.getState().load(projectId)
+    }
   }, [projectId])
 
   useEffect(() => servePdfWindow(), [])
@@ -139,6 +161,7 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
     () => () => {
       useHistory.getState().reset()
       useAssistant.getState().closeProofreading()
+      useTerminals.getState().closeAll()
       void useIde.getState().unload()
     },
     []
@@ -176,12 +199,20 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
 
   /** Back to the project list; `thenRun` is a menu command for it to carry out. */
   const goHome = useCallback(
-    async (thenRun?: string): Promise<void> => {
+    async (thenRun?: string, terminalsAgreed = false): Promise<void> => {
+      // Leaving the project ends its terminals, and what runs in them (Claude, say).
+      if (!terminalsAgreed && useTerminals.getState().running() > 0) {
+        leaveAfterTerminals.current = thenRun
+        setModal('terminals')
+        return
+      }
       if (!(await useIde.getState().unload())) {
-        // Something could not be saved: ask before leaving it behind.
+        // Something could not be saved: ask before leaving it behind. (The
+        // terminals go on until the project is left; the user may stay.)
         setModal('unsaved')
         return
       }
+      useTerminals.getState().closeAll()
       if (thenRun) deferMenuCommand(thenRun)
       navigate({ name: 'dashboard' })
     },
@@ -264,10 +295,18 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
     }
   })
 
-  // Recompile shortcuts must also work when the focus is outside the editor.
+  // Recompile shortcuts must also work when the focus is outside the editor
+  // (but not in a terminal: there the keys are the shell's). Ctrl+` shows and
+  // hides the terminal, as in VS Code.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.defaultPrevented) return
+      if (isTerminalKey(e)) {
+        e.preventDefault()
+        void toggleTerminal()
+        return
+      }
+      if ((e.target as Element | null)?.closest?.('.terminal-panel')) return
       const mod = isMac ? e.metaKey : e.ctrlKey
       // Not with Shift: that is "Save Version…" in the File menu.
       if (mod && !e.altKey && !e.shiftKey && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
@@ -377,12 +416,28 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
           <div className="ide-content" ref={contentRef}>
             <section
               className="ide-editor"
+              ref={editorColumnRef}
               style={{
                 display: layout === 'pdf' ? 'none' : undefined,
                 flex: layout === 'split' ? `0 0 ${ratio * 100}%` : '1 1 auto'
               }}
             >
               <EditorPane />
+              {/* The terminal sits under the editor, not under the whole window: on a wide
+                  screen a full-width terminal would leave the panes above it short. */}
+              {terminalOpen && (
+                <Splitter
+                  orientation="horizontal"
+                  className="terminal-splitter"
+                  onStart={() => (dragStart.current.terminalHeight = terminalHeight)}
+                  onDrag={(dy) => {
+                    const room = (editorColumnRef.current?.clientHeight ?? 600) - 120
+                    setTerminalHeight(Math.round(Math.min(room, Math.max(80, dragStart.current.terminalHeight - dy))))
+                  }}
+                  onEnd={() => void patchSettings({ layout: { terminalHeight } })}
+                />
+              )}
+              <TerminalPanel height={terminalHeight} />
             </section>
             {layout === 'split' && (
               <Splitter
@@ -443,13 +498,41 @@ export function Ide({ projectId }: { projectId: string }): React.JSX.Element {
             navigate({ name: 'dashboard' })
           }}
         >
+          {conflict ? (
+            <p>
+              {baseName(conflict)} was changed outside Underleaf while you were editing it, so your latest
+              changes to it are not saved. To keep them, stay and choose <strong>Keep mine</strong> above the
+              editor. If you leave the project now, they are lost.
+            </p>
+          ) : (
+            <>
+              <p>
+                The latest changes to the open file could not be written to disk. If you leave the project
+                now, they are lost.
+              </p>
+              <p className="muted">
+                Saving is tried again every few seconds. Check that the file is not read-only or in use by
+                another program.
+              </p>
+            </>
+          )}
+        </ConfirmModal>
+      )}
+      {modal === 'terminals' && (
+        <ConfirmModal
+          title="Close the terminals?"
+          confirmLabel="Close the project"
+          danger
+          onClose={() => setModal(null)}
+          onConfirm={async () => {
+            setModal(null)
+            await goHome(leaveAfterTerminals.current, true)
+            // goHome may have opened another dialog (changes that could not be saved).
+            return false
+          }}
+        >
           <p>
-            The latest changes to the open file could not be written to disk. If you leave the project
-            now, they are lost.
-          </p>
-          <p className="muted">
-            Saving is tried again every few seconds. Check that the file is not read-only or in use by
-            another program.
+            Leaving the project ends its terminals, and whatever is running in them, such as Claude Code.
           </p>
         </ConfirmModal>
       )}

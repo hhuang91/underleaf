@@ -51,6 +51,23 @@ function findPackage(name, fromDir) {
   }
 }
 
+/**
+ * Programs that a package ships built inside itself, with licences that are
+ * not in its top folder: node-pty's winpty (its Windows helper for Windows 10
+ * before version 1903, which has no pseudo-console of its own).
+ */
+const INNER_LICENCES = { 'node-pty': ['deps/winpty/LICENSE'] }
+
+function innerLicences(name, dir) {
+  return (INNER_LICENCES[name] ?? []).map((file) => {
+    const abs = path.join(dir, ...file.split('/'))
+    if (!fs.existsSync(abs)) {
+      throw new Error(`${name} no longer has ${file}. Check what it ships now and update INNER_LICENCES.`)
+    }
+    return { file, text: readText(abs) }
+  })
+}
+
 function licenceFiles(dir) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
@@ -130,7 +147,10 @@ export function bundledPackages() {
     }
     if (byDir.has(dir)) continue
     const pkg = readJson(path.join(dir, 'package.json'))
-    const texts = licenceFiles(dir).map((file) => ({ file, text: readText(path.join(dir, file)) }))
+    const texts = [
+      ...licenceFiles(dir).map((file) => ({ file, text: readText(path.join(dir, file)) })),
+      ...innerLicences(pkg.name ?? name, dir)
+    ]
     byDir.set(dir, {
       name: pkg.name ?? name,
       version: pkg.version ?? '',

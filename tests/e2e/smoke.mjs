@@ -262,6 +262,48 @@ try {
   await win.waitForFunction(() => !document.querySelector('.pdf-tool .badge.error'), null, { timeout: compileTimeout })
   await waitForPdf(win)
 
+  // ---------- the file changes on disk while there are unsaved edits
+  // Another program (one run in the terminal, say) writes the file a moment
+  // after something was typed, before the editor saves it. Nothing is written
+  // over its changes; the user chooses which version to keep.
+  const typeThenChangeOnDisk = async (typed, written) => {
+    await win.click('.cm-content')
+    await win.keyboard.press(`${mod}+End`)
+    await win.keyboard.type(`\n% ${typed}`)
+    await fs.writeFile(path.join(projectDir, 'main.tex'), `${original}% ${written}\n`)
+    await win.waitForSelector('.conflict-notice', { timeout: 10_000 })
+  }
+  await typeThenChangeOnDisk('typed while another program wrote the file', 'written by another program')
+  assert.match(await onDisk('main.tex'), /written by another program/)
+  assert.doesNotMatch(await onDisk('main.tex'), /typed while another program/)
+  // The two versions side by side ...
+  await win.click('.conflict-notice >> text=Compare')
+  await win.waitForSelector('.conflict-diff .cm-deletedChunk, .conflict-diff .cm-changedLine')
+  await shot(win, 'conflict')
+  // ... and keep mine: it is written, and the other one is kept in History.
+  await win.click('.modal-footer >> text=Keep mine')
+  await win.waitForFunction(() => !document.querySelector('.conflict-notice'))
+  await win.waitForFunction(() =>
+    [...document.querySelectorAll('.toast')].some((t) => t.textContent?.includes('The other one is in History'))
+  )
+  assert.match(await onDisk('main.tex'), /typed while another program/)
+  assert.doesNotMatch(await onDisk('main.tex'), /written by another program/)
+  // Once more, taking the version on disk this time. Undo brings mine back.
+  await typeThenChangeOnDisk('typed a second time', 'written by another program, again')
+  await win.click('.conflict-notice >> text=Use the version on disk')
+  await win.waitForFunction(() => !document.querySelector('.conflict-notice'))
+  await win.waitForFunction(() => document.querySelector('.cm-content')?.textContent?.includes('written by another program, again'))
+  assert.match(await onDisk('main.tex'), /written by another program, again/)
+  await win.click('.cm-content')
+  await win.keyboard.press(`${mod}+z`)
+  await until(async () => /typed a second time/.test(await onDisk('main.tex')), 'the undone edits to be saved')
+  // Back to how the file was.
+  await waitForSaved(win)
+  await fs.writeFile(path.join(projectDir, 'main.tex'), original)
+  await win.waitForFunction(() => !document.querySelector('.cm-content')?.textContent?.includes('typed a second time'))
+  // The steps below look at the top of the file (only the lines in view are rendered).
+  await win.keyboard.press(`${mod}+Home`)
+
   // ------------------------------- a missing file: one error, with advice
   await fs.writeFile(
     path.join(projectDir, 'main.tex'),
@@ -339,6 +381,98 @@ try {
     )
   )
 
+  // ------------------------------------------------------------ terminal
+  // A shell (PowerShell, or the user's shell on macOS) in the project's folder,
+  // under the editor. What is written to its screen is read from the page.
+  const terminalText = () =>
+    win.evaluate(() => document.querySelector('.terminal-view:not(.hidden) .xterm-rows')?.textContent ?? '')
+  const untilTerminalShows = (text, what) =>
+    win.waitForFunction(
+      (t) => (document.querySelector('.terminal-view:not(.hidden) .xterm-rows')?.textContent ?? '').includes(t),
+      text,
+      { timeout: 30_000 }
+    ).catch(async (err) => {
+      throw new Error(`${what}: ${err.message}\nThe terminal shows: ${await terminalText()}`)
+    })
+  // Its prompt: PowerShell's ends in ">", zsh's in "%", bash's in "$".
+  const untilPrompt = (what) =>
+    win.waitForFunction(
+      () => /[>$%#]$/.test((document.querySelector('.terminal-view:not(.hidden) .xterm-rows')?.textContent ?? '').trimEnd()),
+      null,
+      { timeout: 30_000 }
+    ).catch(async (err) => {
+      throw new Error(`${what}: ${err.message}\nThe terminal shows: ${await terminalText()}`)
+    })
+  await win.click('.editor-toolbar button[aria-label="Terminal"]')
+  await win.waitForSelector('.terminal-panel .terminal-tab.active')
+  await untilPrompt('the shell to start')
+  // $((6*7)) is 42 in PowerShell as in zsh and bash; the command line itself does not say 42.
+  await win.keyboard.type('echo terminal-ok-$((6*7))')
+  await win.keyboard.press('Enter')
+  await untilTerminalShows('terminal-ok-42', 'the command to run')
+  // What a program writes in the folder shows up in the project.
+  await win.keyboard.type('echo from-the-terminal > made-in-terminal.txt')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.tree-item:has-text("made-in-terminal.txt")', { timeout: 15_000 })
+  await shot(win, 'terminal')
+  if (process.platform !== 'darwin') {
+    // Pasted once (the Edit menu would paste a second time if it were let).
+    await app.evaluate(({ clipboard }) => clipboard.writeText('echo pasted-once'))
+    await win.keyboard.press('Control+V')
+    await win.keyboard.press('Enter')
+    await untilTerminalShows('pasted-once', 'the pasted command to run')
+    assert.doesNotMatch(await terminalText(), /pasted-onceecho/)
+  }
+  // Ctrl+` hides it and gives the editor the keys back; again, and it is there as it was.
+  await win.keyboard.press('Control+Backquote')
+  await win.waitForFunction(() => getComputedStyle(document.querySelector('.terminal-panel')).display === 'none')
+  await win.keyboard.press('Control+Backquote')
+  await untilTerminalShows('terminal-ok-42', 'the terminal to keep what it showed')
+  // With only the PDF on screen, Ctrl+` brings back the editor's column, which the terminal is in.
+  await win.click('.toolbar-btn >> text=Layout')
+  await win.click('.dropdown-item >> text=PDF only')
+  await win.waitForFunction(() => getComputedStyle(document.querySelector('.ide-editor')).display === 'none')
+  await win.keyboard.press('Control+Backquote')
+  await win.waitForFunction(() => getComputedStyle(document.querySelector('.ide-editor')).display !== 'none')
+  await untilTerminalShows('terminal-ok-42', 'the terminal to be back with the editor')
+  await win.waitForFunction(() => document.activeElement?.closest('.terminal-panel') != null)
+  await waitForPdf(win)
+  // A second one; "exit" ends it, and its tab goes. (A command first: "exit"
+  // ends the shell with the last one's status, which could otherwise be that of
+  // something in the machine's shell profile.)
+  await win.click('.terminal-tabs button[aria-label="New terminal"]')
+  await win.waitForFunction(() => document.querySelectorAll('.terminal-tab').length === 2)
+  await untilPrompt('the second shell to start')
+  await win.keyboard.type('echo second-$((1+1))')
+  await win.keyboard.press('Enter')
+  await untilTerminalShows('second-2', 'the second shell to run a command')
+  // It ends by itself a little later, while the user is in the editor: the
+  // keyboard stays there (and does not go to the other terminal).
+  await win.keyboard.type('sleep 3; exit')
+  await win.keyboard.press('Enter')
+  await win.click('.cm-content')
+  await win.waitForFunction(() => document.querySelectorAll('.terminal-tab').length === 1, null, { timeout: 15_000 })
+  await win.waitForTimeout(300)
+  assert.equal(await win.evaluate(() => document.activeElement?.closest('.cm-editor') != null), true, 'the editor keeps the keyboard')
+  // Its folder cannot be renamed while a terminal is open in it.
+  await win.click('.project-name')
+  await win.fill('.project-name-input', 'Renamed While Busy')
+  await win.keyboard.press('Enter')
+  await win.waitForFunction(() =>
+    [...document.querySelectorAll('.toast.error')].some((t) => t.textContent?.includes('Close the terminals first'))
+  )
+  assert.equal(await exists(path.join(library, 'Renamed While Busy')), false)
+  await win.click('.toast.error:has-text("Close the terminals first") button[aria-label="Dismiss"]')
+  // Leaving the project asks first: the terminal would end with it.
+  await win.click('.toolbar-btn[title="Back to your projects"]')
+  await win.waitForSelector('.modal[aria-label="Close the terminals?"]')
+  await win.click('.modal-footer >> text=Cancel')
+  await win.waitForSelector('.ide .terminal-panel')
+  await win.click('.terminal-tab.active button[aria-label^="Close"]')
+  await win.waitForFunction(() => getComputedStyle(document.querySelector('.terminal-panel')).display === 'none')
+  await fs.rm(path.join(projectDir, 'made-in-terminal.txt'), { force: true })
+  await win.waitForFunction(() => ![...document.querySelectorAll('.tree-item')].some((e) => e.textContent?.includes('made-in-terminal')))
+
   // ------------------------------------------------- new file, other files
   await win.click('.tree-toolbar button[title="New file"]')
   await win.fill('#prompt-input', 'notes.tex')
@@ -372,13 +506,27 @@ try {
   await waitForSaved(win)
   assert.equal(await onDisk('notes.tex'), 'Some notes')
 
-  // Rename through the context menu, then find-and-replace in the editor.
+  // Rename through the context menu, then find-and-replace in the editor. It
+  // is renamed while another program's change to it waits for the user's
+  // choice, which goes with the file.
+  await win.click('.cm-content')
+  await win.keyboard.press(`${mod}+End`)
+  await win.keyboard.type(', typed')
+  await fs.writeFile(path.join(projectDir, 'notes.tex'), 'Some notes, changed outside')
+  await win.waitForSelector('.conflict-notice', { timeout: 10_000 })
   await win.click('.tree-item >> text=notes.tex', { button: 'right' })
   await shot(win, 'context-menu')
   await win.click('.dropdown-item >> text=Rename')
   await win.fill('.tree-rename', 'todo.tex')
   await win.keyboard.press('Enter')
   await win.waitForFunction(() => [...document.querySelectorAll('.tree-item')].some((e) => e.textContent?.includes('todo.tex')))
+  await win.waitForFunction(() => document.querySelector('.conflict-notice strong')?.textContent === 'todo.tex')
+  await win.click('.conflict-notice >> text=Use the version on disk')
+  await win.waitForFunction(() => !document.querySelector('.conflict-notice'))
+  await win.waitForFunction(() => document.querySelector('.cm-content')?.textContent === 'Some notes, changed outside')
+  // Back to what it was.
+  await fs.writeFile(path.join(projectDir, 'todo.tex'), 'Some notes')
+  await win.waitForFunction(() => document.querySelector('.cm-content')?.textContent === 'Some notes', null, { timeout: 10_000 })
   assert.deepEqual(await filesIn(projectDir), ['figures', 'main.tex', 'references.bib', 'todo.tex'])
   await win.click('.cm-content')
   await win.keyboard.press(`${mod}+f`)

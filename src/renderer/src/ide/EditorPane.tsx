@@ -6,6 +6,7 @@ import {
   mdiAlertCircleOutline,
   mdiBookOpenVariantOutline,
   mdiCodeBrackets,
+  mdiConsole,
   mdiCreationOutline,
   mdiDotsHorizontal,
   mdiFileOutline,
@@ -44,7 +45,10 @@ import { baseName, cx, formatBytes, isMac, MOD } from '../lib/util'
 import { useApp, useSettings } from '../stores/app'
 import { useAssistant } from '../stores/assistant'
 import { useIde, type OpenDoc } from '../stores/ide'
+import { useTerminals } from '../stores/terminals'
+import { ConflictBar } from './ConflictBar'
 import { loadPdf } from './pdfControl'
+import { toggleTerminal } from './TerminalPanel'
 
 /** Hosts the CodeMirror view. It stays mounted while previews are shown on top. */
 function CodeEditor({ hidden }: { hidden: boolean }): React.JSX.Element {
@@ -284,7 +288,25 @@ function EditorToolbar(): React.JSX.Element {
       >
         <Icon path={mdiMagnify} />
       </button>
+      <TerminalButton />
     </div>
+  )
+}
+
+/** Shows or hides the terminal under the editor. */
+function TerminalButton(): React.JSX.Element {
+  const open = useTerminals((s) => s.open)
+  return (
+    <button
+      type="button"
+      className={cx('icon-btn', open && 'active')}
+      title="Terminal (Ctrl+`)"
+      aria-label="Terminal"
+      aria-pressed={open}
+      onClick={() => void toggleTerminal()}
+    >
+      <Icon path={mdiConsole} />
+    </button>
   )
 }
 
@@ -445,6 +467,7 @@ export function EditorPane(): React.JSX.Element {
           </button>
         </div>
       )}
+      {isText && <ConflictBar />}
       <CodeEditor hidden={!isText} />
       {open?.kind === 'image' && <ImagePreview doc={open} />}
       {open?.kind === 'pdf' && <PdfFilePreview doc={open} />}

@@ -35,6 +35,7 @@ import { errorMessage, isMac, MOD } from '../lib/util'
 import { notifyError, useApp, useSettings } from '../stores/app'
 import { useAssistant } from '../stores/assistant'
 import { useIde } from '../stores/ide'
+import { useTerminals } from '../stores/terminals'
 import { useUpdates } from '../stores/updates'
 
 function texFiles(nodes: FileNode[], out: string[] = []): string[] {
@@ -158,6 +159,18 @@ const HOTKEYS: Array<{ group: string; keys: Array<[string, string]> }> = [
       ['Esc', 'Let it go'],
       [isMac ? '⌥ \\' : 'Alt + \\', 'Suggest how the text goes on'],
       [`${MOD} + Shift + P`, 'Proofread the selection or paragraph']
+    ]
+  },
+  {
+    group: 'Terminal',
+    keys: [
+      ['Ctrl + `', 'Show or hide the terminal'],
+      ...(isMac
+        ? ([['⌘ C / ⌘ V', 'Copy / paste']] as Array<[string, string]>)
+        : ([
+            ['Ctrl + C', 'Copy the selection; without one, stop what runs'],
+            ['Ctrl + V', 'Paste']
+          ] as Array<[string, string]>))
     ]
   }
 ]
@@ -472,6 +485,12 @@ export function MenuDrawer(props: MenuDrawerProps): React.JSX.Element {
           label="New Name"
           initialValue={`${summary.name} (Copy)`}
           confirmLabel="Copy"
+          hint={
+            // The copy opens in place of this project, and the terminals are in this one's folder.
+            useTerminals.getState().running() > 0
+              ? "Opening the copy closes this project's terminals, and whatever runs in them."
+              : undefined
+          }
           onClose={() => setCopying(false)}
           onSubmit={async (name) => {
             // Copy what is on screen, not what was last saved; and since the

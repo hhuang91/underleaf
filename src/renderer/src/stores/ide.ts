@@ -16,6 +16,7 @@ import { editor } from '../editor/controller'
 import type { OutlineItem } from '../editor/outline'
 import { baseName, dirName, errorMessage, joinPath } from '../lib/util'
 import { useApp } from './app'
+import { useTerminals } from './terminals'
 
 export interface OpenDoc {
   path: string
@@ -62,6 +63,11 @@ interface IdeState {
   outline: OutlineItem[]
   cursorLine: number
   saveState: SaveState
+  /**
+   * The open file (this path) changed outside the app while it had unsaved
+   * edits. They are not saved until the user chooses a version.
+   */
+  conflict: string | null
 
   load(id: string): Promise<void>
   /**
@@ -96,6 +102,13 @@ interface IdeState {
   convertToUtf8(): void
   /** Allows the project's latexmkrc to be used, and recompiles. */
   trustRc(): Promise<void>
+  /**
+   * Settles `conflict`: keep the editor's version, or take the one on disk.
+   * For 'mine', resolves with whether History holds the version on disk.
+   */
+  resolveConflict(choice: 'mine' | 'theirs'): Promise<boolean>
+  /** Both versions of the file in `conflict`, to compare them. */
+  conflictVersions(): Promise<{ path: string; disk: string; mine: string } | null>
   importPaths(destFolder: string, absPaths: string[], overwrite?: boolean): Promise<string[] | { conflicts: string[] }>
   renameProject(name: string): Promise<void>
   handleExternalChange(paths: string[]): Promise<void>
@@ -212,6 +225,7 @@ export const useIde = create<IdeState>((set, get) => {
         `Could not save ${baseName(path)}: ${message}. Your changes are kept in the editor, and saving is tried again every few seconds.`
       )
     },
+    onConflict: (path) => set({ conflict: path }),
     onCursor: (line) => set({ cursorLine: line }),
     onOutline: (items) => set({ outline: items }),
     onRecompile: () => void get().compile()
@@ -239,7 +253,8 @@ export const useIde = create<IdeState>((set, get) => {
     pdfDetached: false,
     outline: [] as OutlineItem[],
     cursorLine: 1,
-    saveState: 'saved' as SaveState
+    saveState: 'saved' as SaveState,
+    conflict: null as string | null
   }
 
   /** The PDF window shows the open project; it goes when the project does. */
@@ -363,7 +378,9 @@ export const useIde = create<IdeState>((set, get) => {
         // could not be written.
         notify(
           'error',
-          `${baseName(current?.path ?? 'The open file')} has changes that could not be saved, so it stays open. Check that the file is not read-only or in use by another program.`
+          editor.inConflict
+            ? `${baseName(current?.path ?? 'The open file')} was changed outside Underleaf while you were editing it. Choose which version to keep (above the editor) before opening another file.`
+            : `${baseName(current?.path ?? 'The open file')} has changes that could not be saved, so it stays open. Check that the file is not read-only or in use by another program.`
         )
         set({ selected: current?.path ?? null })
         return
@@ -376,7 +393,7 @@ export const useIde = create<IdeState>((set, get) => {
         if (token !== openToken) return
         if (res.kind === 'text') {
           // A file that is not UTF-8 opens write-protected (see OpenDoc.transcoded).
-          editor.show(path, res.content, res.eol, res.transcoded)
+          editor.show(path, res.content, res.eol, res.transcoded, res.hash)
           set({
             open: { path, kind: 'text', size: res.size, transcoded: res.transcoded },
             saveState: 'saved'
@@ -599,6 +616,19 @@ export const useIde = create<IdeState>((set, get) => {
       void get().compile()
     },
 
+    resolveConflict(choice) {
+      return editor.resolveConflict(choice)
+    },
+
+    async conflictVersions() {
+      const id = get().projectId
+      const path = get().conflict
+      const mine = editor.text
+      if (!id || !path || mine === null) return null
+      const res = await api.files.read(id, path)
+      return { path, disk: res.kind === 'text' ? res.content : '', mine }
+    },
+
     async importPaths(destFolder, absPaths, overwrite = false) {
       const id = requireId()
       const result = await api.files.importPaths(id, destFolder, absPaths, overwrite)
@@ -611,6 +641,11 @@ export const useIde = create<IdeState>((set, get) => {
 
     async renameProject(name) {
       const id = requireId()
+      // A shell in the folder keeps it from being renamed (on Windows), and
+      // would be left in the old place.
+      if (useTerminals.getState().tabs.length > 0) {
+        throw new Error('a terminal is open in its folder. Close the terminals first, then rename it')
+      }
       if (!(await editor.flush())) {
         throw new Error('the latest changes could not be saved. Try again once they are')
       }
@@ -666,7 +701,7 @@ export const useIde = create<IdeState>((set, get) => {
             res = await api.files.read(id, path)
           }
           if (!stillOpen() || editor.dirty || editor.revision !== revision) return
-          if (res.kind === 'text') editor.externalChange(path, res.content)
+          if (res.kind === 'text') editor.externalChange(path, res.content, res.hash, res.eol)
         } catch {
           /* the file is mid-write; the next event will deliver it */
         }

@@ -424,6 +424,38 @@ describe('restoring', () => {
     expect(await fs.readdir(path.join(project, '.git', 'refs', 'underleaf', 'kept'))).toHaveLength(1)
   })
 
+  it('keeps what another program wrote before the editor replaces it', async () => {
+    await history.saveNamed(project, 'One')
+    later()
+    await write('main.tex', 'written in the terminal\n')
+    // Even when a routine version of that state exists already.
+    await history.saveAuto(project, 'edits')
+    later()
+    expect(await history.keepBeforeOverwrite(project, 'main.tex')).toBe(true)
+    expect(await labels()).toEqual(['main.tex as changed outside Underleaf', 'Automatic version', 'One'])
+    const copy = (await history.list(project)).versions[0]
+    expect(await history.file(project, null, copy.id, 'main.tex')).toMatchObject({ after: 'written in the terminal\n' })
+    // A version that is kept for good holds it already: nothing more to save.
+    later()
+    expect(await history.keepBeforeOverwrite(project, 'main.tex')).toBe(true)
+    expect(await labels()).toHaveLength(3)
+  })
+
+  it('says when what another program wrote cannot be kept', async () => {
+    // Versions are off, and the project has none: no repository is made for it.
+    settings.auto = false
+    expect(await history.keepBeforeOverwrite(project, 'main.tex')).toBe(false)
+    expect(await present('.git')).toBe(false)
+    // A file that versions leave out.
+    settings.auto = true
+    await write('.gitignore', 'notes.tex\n')
+    await write('notes.tex', 'not kept in versions\n')
+    expect(await history.keepBeforeOverwrite(project, 'notes.tex')).toBe(false)
+    // With versions on, the project gets its first one for it.
+    expect(await history.keepBeforeOverwrite(project, 'main.tex')).toBe(true)
+    expect(await labels()).toEqual(['main.tex as changed outside Underleaf'])
+  })
+
   it('makes that copy even when a routine version of the same state exists', async () => {
     const one = await history.saveNamed(project, 'One')
     later()

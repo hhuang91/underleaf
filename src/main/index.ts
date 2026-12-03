@@ -25,6 +25,7 @@ import { PdfWindowHost } from './pdfWindow'
 import { encodeProjectId, ProjectLibrary } from './projects'
 import { defaultSettings, SettingsStore } from './settings'
 import { updateMode } from './updateInfo'
+import { TerminalHost } from './terminals'
 import { UpdateService } from './updates'
 import { isInside } from './util/fsx'
 import { ProjectWatcher } from './watcher'
@@ -56,6 +57,16 @@ let compiler: CompileManager
 let history: HistoryManager | null = null
 let assistant: AssistantClient | null = null
 let updates: UpdateService | null = null
+// The terminals of the main window: their shells end with it.
+const terminals = new TerminalHost({
+  onData: (id, data) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(EVENTS.terminalData, { id, data })
+  },
+  onExit: (id, exitCode) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(EVENTS.terminalExit, { id, exitCode })
+  },
+  locale: () => app.getSystemLocale()
+})
 const pdfWindows = new PdfWindowHost({ mainWindow: () => mainWindow, create: createPdfWindow })
 
 // ---------------------------------------------------------------- paths
@@ -375,9 +386,15 @@ function createWindow(): void {
   // The PDF window belongs to the page that opened it: when that page is
   // loaded again or its renderer is gone, the PDF window goes too.
   win.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) pdfWindows.close()
+    if (details.isMainFrame && !details.isSameDocument) {
+      pdfWindows.close()
+      terminals.killAll()
+    }
   })
-  win.webContents.on('render-process-gone', () => pdfWindows.close())
+  win.webContents.on('render-process-gone', () => {
+    pdfWindows.close()
+    terminals.killAll()
+  })
 
   // Give the editor a moment to write unsaved changes before the window goes
   // away, and do not let it go quietly when they could not be written.
@@ -407,18 +424,38 @@ function createWindow(): void {
       settled = true
       clearTimeout(timer)
       ipcMain.removeListener(EVENTS.flushDone, onDone)
-      if (saved || win.isDestroyed()) {
+      // Terminals end with the window, and what runs in them (Claude Code, a
+      // long build): as when the project is left, the user is asked first.
+      const shells = terminals.count
+      if (win.isDestroyed() || (saved && shells === 0)) {
         proceed()
         return
       }
-      const choice = dialog.showMessageBoxSync(win, {
-        type: 'warning',
-        buttons: ['Close Anyway', 'Cancel'],
-        defaultId: 1,
-        cancelId: 1,
-        message: 'Your latest changes could not be saved.',
-        detail: 'If you close now, the changes that have not been written to disk are lost.'
-      })
+      const them = shells === 1 ? 'it' : 'them'
+      const choice = dialog.showMessageBoxSync(
+        win,
+        saved
+          ? {
+              type: 'question',
+              buttons: ['Close', 'Cancel'],
+              defaultId: 0,
+              cancelId: 1,
+              message: shells === 1 ? 'A terminal is open.' : `${shells} terminals are open.`,
+              detail: `Closing the window ends ${them}, and whatever is running in ${them}, such as Claude Code.`
+            }
+          : {
+              type: 'warning',
+              buttons: ['Close Anyway', 'Cancel'],
+              defaultId: 1,
+              cancelId: 1,
+              message: 'Your latest changes could not be saved.',
+              detail:
+                'If you close now, the changes that have not been written to disk are lost.' +
+                (shells === 0
+                  ? ''
+                  : ` The ${shells === 1 ? 'open terminal ends' : 'open terminals end'} too, with whatever is running in ${them}.`)
+            }
+      )
       if (choice === 0) {
         proceed()
       } else {
@@ -440,6 +477,7 @@ function createWindow(): void {
     if (mainWindow === win) mainWindow = null
     // On macOS the app lives on without its window; nothing may keep running for it.
     pdfWindows.close()
+    terminals.killAll()
     compiler?.stopAll()
     watcher.stopAll()
     assistant?.cancelAll()
@@ -588,6 +626,7 @@ async function bootstrap(): Promise<void> {
     window: () => mainWindow,
     pdfWindow: pdfWindows,
     updates: updateService,
+    terminals,
     trustedOrigins: DEV_URL ? [`${APP_ORIGIN}/`, DEV_URL] : [`${APP_ORIGIN}/`],
     trash
   })
@@ -627,6 +666,7 @@ if (!app.requestSingleInstanceLock()) {
 
   let settingsOnDisk = false
   app.on('will-quit', (event) => {
+    terminals.killAll()
     compiler?.stopAll()
     watcher.stopAll()
     // The windows have just saved where they were, as they closed. The app

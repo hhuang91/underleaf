@@ -14,6 +14,7 @@ import { MAX_AFTER, MAX_BEFORE, serverBase, type AssistantClient } from './assis
 import { isLatexmkRc, rcFingerprint, type CompileManager } from './compile'
 import type { HistoryManager } from './history'
 import type { PdfWindowHost } from './pdfWindow'
+import type { TerminalHost } from './terminals'
 import type { UpdateService } from './updates'
 import {
   createFile,
@@ -51,6 +52,7 @@ export interface IpcContext {
   window(): BrowserWindow | null
   pdfWindow: PdfWindowHost
   updates: UpdateService
+  terminals: TerminalHost
   /** Origins that are allowed to call the API (the app itself, plus the dev server). */
   trustedOrigins: string[]
   trash(target: string): Promise<void>
@@ -382,14 +384,22 @@ export function registerIpc(ctx: IpcContext): void {
       return result
     },
     readBinary: async (id, rel) => readProjectBinary(library.dirFor(id), rel),
-    write: async (id, rel, content, eol) => {
+    write: async (id, rel, content, eol, base, replace) => {
       if (typeof content !== 'string') throw new Error('Invalid content')
+      if (base !== null && (typeof base !== 'string' || !/^[0-9a-f]{64}$/.test(base))) throw new Error('Invalid base')
       const dir = library.dirFor(id)
       // A latexmkrc that was allowed stays allowed when it is edited here.
       const keepTrust = typeof rel === 'string' && isLatexmkRc(rel) && (await isRcTrusted(dir))
-      const mtimeMs = await writeProjectFile(dir, rel, content, eol === '\r\n' ? '\r\n' : '\n')
-      if (keepTrust) await trustRc(dir)
-      return mtimeMs
+      // The user chose to replace what another program wrote: that is kept as
+      // a version first where it can be, so that it can be had back, and the
+      // user is told whether it was.
+      let kept: boolean | undefined
+      if (replace === true && typeof rel === 'string') {
+        kept = await history.keepBeforeOverwrite(dir, rel).catch(() => false)
+      }
+      const result = await writeProjectFile(dir, rel, content, eol === '\r\n' ? '\r\n' : '\n', replace === true ? null : base)
+      if (keepTrust && !result.conflict) await trustRc(dir)
+      return kept === undefined ? result : { ...result, kept }
     },
     createFile: async (id, rel, content) => {
       const dir = library.dirFor(id)
@@ -554,6 +564,48 @@ export function registerIpc(ctx: IpcContext): void {
   register('pdfWindow', {
     open: async () => ctx.pdfWindow.open(),
     close: async () => ctx.pdfWindow.close()
+  })
+
+  // ------------------------------------------------------- terminals
+
+  // Only the main window has terminals. (The PDF window shows documents from
+  // anywhere; whatever got the better of it must not get a shell as well.)
+  const fromMainWindow = (sender: Electron.WebContents | null | undefined): boolean => {
+    const main = ctx.window()
+    return !!main && !main.isDestroyed() && sender === main.webContents
+  }
+  const requireMainWindow = (): void => {
+    if (!fromMainWindow(caller.getStore()?.webContents)) throw new Error('Not available in this window')
+  }
+  const terminalId = (value: unknown): string => {
+    if (typeof value !== 'string' || !/^t\d{1,9}$/.test(value)) throw new Error('Unknown terminal')
+    return value
+  }
+
+  register('terminals', {
+    create: async (id, cols, rows) => {
+      requireMainWindow()
+      const dir = library.dirFor(id)
+      if (!(await isDirectory(dir))) throw new Error('The project folder no longer exists')
+      return ctx.terminals.create(dir, Number(cols), Number(rows))
+    },
+    resize: async (id, cols, rows) => {
+      requireMainWindow()
+      ctx.terminals.resize(terminalId(id), Number(cols), Number(rows))
+    },
+    kill: async (id) => {
+      requireMainWindow()
+      ctx.terminals.kill(terminalId(id))
+    }
+  })
+
+  ipcMain.on(EVENTS.terminalInput, (event, id: unknown, data: unknown) => {
+    if (!fromApp(event.senderFrame?.url) || !fromMainWindow(event.sender)) return
+    if (typeof id === 'string' && typeof data === 'string' && data.length <= 1_000_000) ctx.terminals.write(id, data)
+  })
+  ipcMain.on(EVENTS.terminalShown, (event, id: unknown, chars: unknown) => {
+    if (!fromApp(event.senderFrame?.url) || !fromMainWindow(event.sender)) return
+    if (typeof id === 'string' && typeof chars === 'number' && Number.isFinite(chars)) ctx.terminals.shown(id, chars)
   })
 
   // --------------------------------------------------------- updates

@@ -73,6 +73,9 @@ update, and the **History** screen then shows exactly what changed online.
   other server with an OpenAI-compatible API): how the sentence goes on, in
   grey after the cursor, and proofreading of a passage, with each correction
   to accept or reject. See [Writing assistant](#writing-assistant).
+- **Terminal** – `` Ctrl+` `` opens a terminal under the editor, in the
+  project's folder, for `git`, `latexmk`, Claude Code or anything else you
+  would run in one. See [Terminal](#terminal).
 - **Plain folders** – no database. A project is a folder inside the library
   (by default `Documents/Underleaf`); folders you copy or `git clone` there
   show up automatically, and **New Project → Open Existing Folder** links a
@@ -82,9 +85,13 @@ update, and the **History** screen then shows exactly what changed online.
 - **Careful with your files** – edits are saved automatically; if a save fails
   (a read-only or locked file, a full disk) the text stays in the editor, is
   retried every few seconds, and you are asked before anything would be lost.
-  Deleted files and the previous version of an updated project go to the
-  system trash. A file that is not UTF-8 opens read-only until you choose to
-  convert it.
+  When another program changes the open file, the editor shows its version;
+  if you had edits in it that were not saved yet, nothing is saved over the
+  other program's changes: a bar above the editor lets you compare the two
+  versions and keep yours (the other one is kept in History) or take the one
+  on disk (Undo brings yours back). Deleted files and the previous version of
+  an updated project go to the system trash. A file that is not UTF-8 opens
+  read-only until you choose to convert it.
 
 Keyboard shortcuts match Overleaf where it matters: `Ctrl/⌘+Enter` or
 `Ctrl/⌘+S` recompiles, `Ctrl/⌘+F` searches, `Ctrl/⌘+B` / `Ctrl/⌘+I` make text
@@ -142,10 +149,11 @@ holds a compressed copy of every file, so a project folder grows when large
 files change often.
 
 Some things are for git itself: pushing to GitHub or to Overleaf's git access
-is not built in; a file that a repository stores with Git LFS can be compared
-but not restored; and Underleaf keeps no versions in a linked work tree, in a
-project folder that is a submodule, or in a repository that uses SHA-256
-object names or the reftable format (the History screen says so).
+is not built in (the [terminal](#terminal) is at hand for `git push`); a file
+that a repository stores with Git LFS can be compared but not restored; and
+Underleaf keeps no versions in a linked work tree, in a project folder that is
+a submodule, or in a repository that uses SHA-256 object names or the reftable
+format (the History screen says so).
 
 ## Writing assistant
 
@@ -195,6 +203,32 @@ before they answer unless told not to; Underleaf tells llama.cpp, vLLM and
 Ollama to leave the thinking out. With other servers, turn thinking off in the
 server's settings (a model that thinks first is slow for suggestions). The
 first request after a while can take longer, while the server loads the model.
+
+## Terminal
+
+Press `` Ctrl+` `` (on a Mac too), or the terminal button at the right end of
+the editor's toolbar, for a terminal under the editor. It starts in the
+project's folder, with PowerShell on Windows (PowerShell 7 where it is
+installed, otherwise the Windows PowerShell that comes with Windows) and your
+own shell on macOS, which reads your profile as the Terminal app's does. It is
+a real terminal, so `git`, `latexmk`, Claude Code, an editor such as vim, or
+any other command-line program runs in it as it would anywhere else, and files
+they create or change show up in the project straight away. If one changes a
+file while you are typing in it, you choose which version to keep (see
+*Careful with your files* above).
+
+- **+** opens another terminal in a tab of its own; `exit` closes one, as does
+  its **×**. Drag the bar above the terminals to make them taller or shorter.
+- `` Ctrl+` `` again hides them and gives the editor the keyboard back; they go
+  on running, and show what they did when you come back. (The key is the one
+  under Esc, also where it is not a `` ` ``, as on German or French keyboards.)
+- Copy and paste on Windows: `Ctrl+C` copies when text is selected and stops
+  the running command otherwise; `Ctrl+V` pastes, and `Ctrl+Shift+C` and
+  `Ctrl+Shift+V` do the same. On a Mac, `⌘C` and `⌘V`.
+- The terminals belong to the open project and end when it closes, along with
+  what runs in them. Underleaf asks first when you go back to your projects
+  with one open, and a project cannot be renamed while a terminal is open in
+  its folder.
 
 ## TeX engines
 
@@ -351,6 +385,7 @@ src/main/        Electron main process
   assistant.ts     the writing assistant's requests to the model server
   pdfWindow.ts     the PDF window, and the messages between it and the main window
   updates.ts       "Check for Updates", and installing them on Windows
+  terminals.ts     the terminals' shells, in pseudo-terminals (node-pty)
   compile/         build mirror, engines, log parser, SyncTeX reader
 src/preload/     the bridge exposed to the UI as window.api
 src/renderer/    React UI (dashboard, editor, PDF viewer)

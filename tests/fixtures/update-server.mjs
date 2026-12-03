@@ -15,6 +15,8 @@
 //   server.url, server.requests, server.offer({ ... }), await server.close()
 //
 // `damaged: true` announces a checksum that the file does not have.
+// `slow: true` makes large files take a few seconds to arrive, as they would
+// from GitHub (from here they arrive within a fraction of a second).
 
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -42,9 +44,11 @@ function channelFile(version, file, data, damaged) {
 export async function startUpdateServer(initial) {
   /** Published path -> contents. */
   let files = new Map()
+  let slowly = false
   const requests = []
 
-  const offer = async ({ version, dir, damaged = false } = {}) => {
+  const offer = async ({ version, dir, damaged = false, slow = false } = {}) => {
+    slowly = slow
     const next = new Map()
     if (dir) {
       for (const name of await fs.readdir(dir)) {
@@ -81,7 +85,20 @@ export async function startUpdateServer(initial) {
       return
     }
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': data.length })
-    res.end(data)
+    if (!slowly || data.length < 1 << 20) {
+      res.end(data)
+      return
+    }
+    // About three seconds for the whole file, a megabyte at a time.
+    const chunk = 1 << 20
+    const pause = Math.max(1, Math.round(3000 / Math.ceil(data.length / chunk)))
+    void (async () => {
+      for (let at = 0; at < data.length && !res.destroyed; at += chunk) {
+        res.write(data.subarray(at, at + chunk))
+        await new Promise((resolve) => setTimeout(resolve, pause))
+      }
+      res.end()
+    })()
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address()

@@ -36,8 +36,12 @@ export class UpdateService {
     // written. Started any earlier, it would close the app itself, before
     // that is done. (A listener added now comes before electron-updater's
     // own, which installs a downloaded update on quit without restarting.)
+    // The installer is not silent: its progress window shows that the update
+    // is under way during the seconds it takes (nothing else is on screen
+    // then), and should it be unable to close something it says so instead
+    // of giving up. It starts the new version when it is done.
     app.on('quit', () => {
-      if (this.restarting && this.status.state === 'ready') this.client().quitAndInstall(true, true)
+      if (this.restarting && this.status.state === 'ready') this.client().quitAndInstall(false, true)
     })
   }
 
@@ -116,7 +120,8 @@ export class UpdateService {
     updater.autoInstallOnAppQuit = true
     updater.disableWebInstaller = true
     updater.allowPrerelease = false
-    updater.logger = null
+    // In tests, what it does goes to the output, which they show.
+    updater.logger = this.options.testFeed ? console : null
     // Failures come back through the promises. An 'error' event that nothing
     // listens for would be thrown instead.
     updater.on('error', () => undefined)

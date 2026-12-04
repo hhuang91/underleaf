@@ -18,14 +18,24 @@ directories:
 # Everything the app needs at runtime is bundled into out/ by electron-vite,
 # except node-pty (the terminals' pseudo-terminals), the one package under
 # `dependencies`: native code cannot be bundled, so it ships as files.
+#
+# All of it in this one list, none under win/mac: electron-builder makes a
+# separate list of its own from those, and one that only leaves things out
+# is taken as "everything else", which put the whole project folder (sources,
+# tests, the downloaded engines) into the app (0.6.0).
 files:
   - out/**
   - package.json
   - "!**/*.map"
-  # Of node-pty only what runs: not its sources, build files or debug symbols.
+  # Of node-pty only what runs: not its sources, build files or debug symbols,
+  # only the programs built for the system and processor being packaged, and
+  # not the newer ConPTY of its own, which is used only when asked for (the
+  # app uses Windows' own).
   - "!node_modules/node-pty/{src,deps,scripts,third_party,typings,build}/**"
   - "!node_modules/node-pty/binding.gyp"
   - "!node_modules/node-pty/**/*.{pdb,test.js}"
+  - "!node_modules/node-pty/prebuilds/!(${platform}-${arch})/**"
+  - "!node_modules/node-pty/prebuilds/*/conpty/**"
   # Headers for building node-pty, which comes built.
   - "!node_modules/node-addon-api/**"
 
@@ -76,10 +86,6 @@ win:
       arch: [x64]
     - target: portable
       arch: [x64]
-  files:
-    - "!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**"
-    # A newer ConPTY of node-pty's own, used only when asked for: the app uses Windows' own.
-    - "!node_modules/node-pty/prebuilds/*/conpty/**"
 
 nsis:
   # One click: double-click the installer and the app starts, no wizard and no
@@ -100,8 +106,6 @@ mac:
     - target: zip
       arch: [arm64, x64]
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
-  files:
-    - "!node_modules/node-pty/prebuilds/win32-*/**"
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist

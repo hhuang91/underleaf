@@ -144,7 +144,7 @@ export function UpdatePanel(): React.JSX.Element {
       </div>
       {actions && <div className="settings-actions">{actions}</div>}
       {macos12 && (
-        <p className="hint update-note">
+        <p className="update-note">
           This is the build for macOS 12. Its browser engine (Electron {Number.parseInt(macos12.electron, 10)}) gets no
           security fixes after January 2027.
           {macos12.newerMac &&

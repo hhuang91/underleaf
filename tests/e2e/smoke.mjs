@@ -63,11 +63,26 @@ const app = await electron.launch(
 )
 const problems = []
 let step = 0
+let lastShot = 'none yet'
+
+// A step that waits for something that never comes would hang the test for
+// good: a system prompt that blocks the app (macOS asking whether it may use
+// a Keychain entry, say) leaves even the clean-up waiting. Give up after a
+// while, saying where, and end the app.
+const watchdog = setTimeout(
+  () => {
+    console.error(`The walk-through got stuck after screenshot ${step} (${lastShot}); the app is ended.`)
+    app.process().kill('SIGKILL')
+    process.exit(1)
+  },
+  (Number(process.env.UNDERLEAF_E2E_SLOWDOWN ?? 0) > 1 ? 45 : 15) * 60_000
+)
 
 async function shot(win, name) {
   step++
   await win.waitForTimeout(350) // let dialogs and menus finish their entrance animation
   await win.screenshot({ path: path.join(shots, `${String(step).padStart(2, '0')}-${name}.png`) })
+  lastShot = name
 }
 
 /** Replaces native dialogs in the main process with canned answers. */
@@ -1422,4 +1437,5 @@ try {
   await llm.close().catch(() => undefined)
   await updates.close().catch(() => undefined)
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
+  clearTimeout(watchdog)
 }

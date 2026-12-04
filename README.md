@@ -288,6 +288,16 @@ artifacts of a workflow run):
 | Windows | `Underleaf-<version>-windows-x64-portable.exe` | Runs without installing. |
 | macOS (Apple silicon) | `Underleaf-<version>-mac-arm64.dmg` | Drag to Applications. |
 | macOS (Intel) | `Underleaf-<version>-mac-x64.dmg` | Drag to Applications. |
+| macOS 12 (older Intel Macs) | `Underleaf-<version>-mac-x64-macos12.dmg` | Only for Macs that cannot be updated to macOS 13; see below. |
+
+The apps run on Windows 10 and later, and on macOS 13 (Ventura) and later.
+The Electron framework they are built on, like Chrome, no longer supports
+older macOS. For older Intel Macs that cannot be updated to macOS 13, the
+`-macos12` files hold the same app built on Electron 43, the last version
+that runs on macOS 12. Electron 43 gets no security fixes after January 2027,
+so on a Mac that can run the regular build, use that one; **Settings →
+Updates** says which build you have. When a new version is out, the macOS 12
+build names the file to download.
 
 The builds are not signed with a paid developer certificate unless you add one
 (see below), so both systems ask for confirmation the first time:
@@ -331,7 +341,10 @@ Packaging:
 ```bash
 npm run dist:win         # on Windows: installer + portable .exe in dist/
 npm run dist:mac         # on macOS: .dmg and .zip for arm64 and x64 in dist/
+npm run dist:mac12       # on macOS: the build for macOS 12 (Intel) in dist/macos12/
 ```
+
+The build for macOS 12 is described in `electron-builder.macos12.yml`.
 
 A macOS app can only be built on a Mac. If you do not have one, push the
 repository to GitHub: the workflow in `.github/workflows/build.yml` builds both

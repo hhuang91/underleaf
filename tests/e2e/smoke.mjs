@@ -157,7 +157,8 @@ try {
     ),
     resources: a.isPackaged ? process.resourcesPath : `${a.getAppPath()}/resources`,
     isPackaged: a.isPackaged,
-    version: a.getVersion()
+    version: a.getVersion(),
+    electron: process.versions.electron
   }))
   assert.ok(about.help.includes('Open-Source Licenses'), 'the Help menu offers the licences')
   assert.match(await fs.readFile(path.join(about.resources, 'THIRD_PARTY_LICENSES.txt'), 'utf8'), /^react \d+\./m)
@@ -1228,6 +1229,23 @@ try {
     await updatePanel.locator('.update-title').innerText(),
     new RegExp(`^Underleaf 99\\.0\\.0 is available\\. You have ${about.version.replace(/\./g, '\\.')}\\.$`)
   )
+  // The build for macOS 12 (on Electron 43) says what it is, and names its own
+  // disk image on a Mac that cannot run the regular build. UNDERLEAF_DARWIN_RELEASE
+  // stands in for macOS 12, which no test machine runs.
+  const macos12Build = process.platform === 'darwin' && Number.parseInt(about.electron, 10) < 44
+  const notes = await updatePanel.locator('.update-note').allInnerTexts()
+  if (macos12Build) {
+    const newerMac = Number.parseInt(process.env.UNDERLEAF_DARWIN_RELEASE || os.release(), 10) >= 22
+    assert.equal(notes.length, 1)
+    assert.match(notes[0], /^This is the build for macOS 12\. Its browser engine \(Electron 43\) gets no security fixes/)
+    assert.equal(/This Mac runs a newer macOS/.test(notes[0]), newerMac)
+    assert.equal(
+      (await updatePanel.locator('.update-text .hint').innerText()).includes('Underleaf-99.0.0-mac-x64-macos12.dmg'),
+      !newerMac
+    )
+  } else {
+    assert.deepEqual(notes, [], 'only the build for macOS 12 has a note about it')
+  }
   // Only the Windows app that the installer installed installs it by itself
   // (tests/e2e/update.mjs goes on from there); not, for example, a build
   // folder, from which the installer would replace the installed app.

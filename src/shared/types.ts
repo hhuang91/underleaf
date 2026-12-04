@@ -467,4 +467,11 @@ export interface AppInfo {
   version: string
   platform: 'win32' | 'darwin' | 'linux'
   isPackaged: boolean
+  /**
+   * Set in the build for Macs that cannot run macOS 13: it uses an older
+   * Electron (the last one for macOS 12), which gets no security fixes after
+   * January 2027. `newerMac`: this Mac could run the regular build. Null in
+   * the regular builds.
+   */
+  macos12Build: { electron: string; newerMac: boolean } | null
 }

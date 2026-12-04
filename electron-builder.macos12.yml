@@ -1,0 +1,26 @@
+# The build for Macs that cannot be updated to macOS 13: older Intel Macs,
+# which stay on macOS 12. Electron 44 and later need macOS 13 (Chromium no
+# longer supports macOS 12), so this build uses Electron 43, the last version
+# that runs on macOS 12. Electron 43 gets no security fixes after January 5,
+# 2027, which the app says in Settings > Updates (src/main/updateInfo.ts).
+#
+#   npm run dist:mac12   -> dist/macos12/Underleaf-<version>-mac-x64-macos12.dmg / .zip
+#
+# Intel only: every Mac with Apple silicon can run macOS 13 or later. The
+# rest comes from electron-builder.yml. The app's code is compiled for the
+# same Electron (ELECTRON_MAJOR_VER in the dist:mac12 script of package.json).
+# Its update information (latest-mac.yml) is left out of the release: the
+# copy reads the regular one, and names this disk image when a new version
+# is out.
+
+extends: electron-builder.yml
+
+# The last 43.x release.
+electronVersion: 43.9.0
+
+directories:
+  output: dist/macos12
+
+mac:
+  minimumSystemVersion: "12.0"
+  artifactName: ${productName}-${version}-mac-${arch}-macos12.${ext}

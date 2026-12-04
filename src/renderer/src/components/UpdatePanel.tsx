@@ -6,6 +6,9 @@ import { Modal } from './Modal'
 
 const open = (url: string): void => void window.api.app.openExternal(url)
 
+/** The disk image of the build for macOS 12 (named in electron-builder.macos12.yml). */
+const macos12DiskImage = (version: string): string => `Underleaf-${version}-mac-x64-macos12.dmg`
+
 /** Where the update check stands, and what can be done next. In Settings and in the dialog below. */
 export function UpdatePanel(): React.JSX.Element {
   const status = useUpdates((s) => s.status)
@@ -14,6 +17,7 @@ export function UpdatePanel(): React.JSX.Element {
   const cancel = useUpdates((s) => s.cancel)
   const install = useUpdates((s) => s.install)
   const current = useApp((s) => s.info?.version ?? '')
+  const macos12 = useApp((s) => s.info?.macos12Build ?? null)
 
   let tone: 'ok' | 'error' | 'busy' | null = null
   let title: string
@@ -61,9 +65,12 @@ export function UpdatePanel(): React.JSX.Element {
           </>
         )
       } else {
+        // The build for macOS 12 names its own disk image, on a Mac that cannot run the regular one.
+        const diskImage =
+          macos12 && !macos12.newerMac ? `the disk image for macOS 12 (${macos12DiskImage(status.version)})` : 'the disk image for your Mac'
         detail =
           status.mode === 'mac'
-            ? 'Download the disk image for your Mac from the release page, open it, and drag Underleaf to Applications to replace this version.'
+            ? `Download ${diskImage} from the release page, open it, and drag Underleaf to Applications to replace this version.`
             : status.mode === 'portable'
               ? 'Download the new portable app from the release page and use it instead of this one.'
               : 'Download it from the release page.'
@@ -136,6 +143,14 @@ export function UpdatePanel(): React.JSX.Element {
         </div>
       </div>
       {actions && <div className="settings-actions">{actions}</div>}
+      {macos12 && (
+        <p className="hint update-note">
+          This is the build for macOS 12. Its browser engine (Electron {Number.parseInt(macos12.electron, 10)}) gets no
+          security fixes after January 2027.
+          {macos12.newerMac &&
+            ' This Mac runs a newer macOS: the regular build, which keeps getting them, suits it better. It is on the same release page.'}
+        </p>
+      )}
     </div>
   )
 }

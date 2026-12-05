@@ -3,6 +3,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import fsp from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import type { UnderleafApi } from '@shared/api'
@@ -15,6 +16,7 @@ import { isLatexmkRc, rcFingerprint, type CompileManager } from './compile'
 import type { HistoryManager } from './history'
 import type { PdfWindowHost } from './pdfWindow'
 import type { TerminalHost } from './terminals'
+import { macos12Build } from './updateInfo'
 import type { UpdateService } from './updates'
 import {
   createFile,
@@ -184,7 +186,14 @@ export function registerIpc(ctx: IpcContext): void {
     info: async () => ({
       version: app.getVersion(),
       platform: process.platform as 'win32' | 'darwin' | 'linux',
-      isPackaged: app.isPackaged
+      isPackaged: app.isPackaged,
+      // UNDERLEAF_DARWIN_RELEASE: for the end-to-end test of the macOS 12
+      // build, which no test machine runs any more.
+      macos12Build: macos12Build(
+        process.platform,
+        process.versions.electron,
+        process.env['UNDERLEAF_DARWIN_RELEASE'] || os.release()
+      )
     }),
     getSettings: async () => settings.get(),
     updateSettings: async (patch) => {

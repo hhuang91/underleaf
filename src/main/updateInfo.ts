@@ -31,6 +31,22 @@ export function updateMode(
   return copy.isPackaged && copy.installed ? 'install' : 'manual'
 }
 
+/**
+ * Whether this is the build for macOS 12 (electron-builder.macos12.yml): Macs
+ * that cannot be updated to macOS 13 get a build on Electron 43, the last
+ * version of Electron that runs on macOS 12; the regular builds use a newer
+ * one. `darwinRelease` is what os.release() says (Darwin 22 is macOS 13):
+ * `newerMac` when the Mac could run the regular build.
+ */
+export function macos12Build(
+  platform: NodeJS.Platform,
+  electron: string,
+  darwinRelease: string
+): { electron: string; newerMac: boolean } | null {
+  if (platform !== 'darwin' || Number.parseInt(electron, 10) >= 44) return null
+  return { electron, newerMac: Number.parseInt(darwinRelease, 10) >= 22 }
+}
+
 /** A message for the user about an update that could not be checked or downloaded. */
 export function describeUpdateError(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err)

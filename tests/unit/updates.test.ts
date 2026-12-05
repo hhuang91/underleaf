@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeUpdateError, releasePage, updateMode } from '../../src/main/updateInfo'
+import { describeUpdateError, macos12Build, releasePage, updateMode } from '../../src/main/updateInfo'
 
 describe('updates', () => {
   it('lets only the installed Windows app install updates itself', () => {
@@ -14,6 +14,18 @@ describe('updates', () => {
     expect(updateMode('darwin', installed, {})).toBe('mac')
     expect(updateMode('win32', { isPackaged: false, installed: false }, {})).toBe('manual')
     expect(updateMode('linux', installed, {})).toBe('manual')
+  })
+
+  it('knows the build for macOS 12 by its Electron', () => {
+    // Electron 44 and later need macOS 13; the build for macOS 12 uses 43.
+    expect(macos12Build('darwin', '45.4.1', '24.6.0')).toBeNull()
+    expect(macos12Build('darwin', '44.0.0', '22.1.0')).toBeNull()
+    expect(macos12Build('darwin', '43.9.0', '21.6.0')).toEqual({ electron: '43.9.0', newerMac: false })
+    // Darwin 22 is macOS 13: that Mac could run the regular build.
+    expect(macos12Build('darwin', '43.9.0', '22.0.0')).toEqual({ electron: '43.9.0', newerMac: true })
+    expect(macos12Build('darwin', '43.9.0', '25.1.0')?.newerMac).toBe(true)
+    // Only on a Mac.
+    expect(macos12Build('win32', '43.9.0', '10.0.26200')).toBeNull()
   })
 
   it('points to the page of a release', () => {

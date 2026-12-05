@@ -19,7 +19,8 @@
     "fetch:tectonic": "node scripts/fetch-tectonic.mjs",
     "pack": "npm run build && electron-builder --dir --publish never",
     "dist:win": "npm run build && node scripts/fetch-tectonic.mjs --platform win32 --arch x64 && electron-builder --win --x64 --publish never",
-    "dist:mac": "npm run build && node scripts/fetch-tectonic.mjs --platform darwin --arch x64,arm64 && electron-builder --mac --x64 --arm64 --publish never"
+    "dist:mac": "npm run build && node scripts/fetch-tectonic.mjs --platform darwin --arch x64,arm64 && electron-builder --mac --x64 --arm64 --publish never",
+    "dist:mac12": "ELECTRON_MAJOR_VER=43 npm run build && node scripts/fetch-tectonic.mjs --platform darwin --arch x64 && electron-builder --mac dmg zip --x64 --publish never --config electron-builder.macos12.yml"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.0.0",

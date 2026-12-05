@@ -1,4 +1,6 @@
-# Builds and tests the double-clickable apps for Windows and macOS.
+# Builds and tests the double-clickable apps for Windows and macOS, and the
+# build for older Intel Macs that cannot be updated to macOS 13 (see
+# electron-builder.macos12.yml).
 #
 # - Every push to main and every pull request: build, test, and attach the
 #   apps to the workflow run (Actions tab > run > Artifacts).
@@ -29,15 +31,42 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # files: what goes into the release. latest.yml / latest-mac.yml and the
+        # .blockmap files are what "Check for Updates" reads from a release.
         include:
           - name: Windows
+            artifact: Windows
             os: windows-latest
             script: dist:win
             app: dist/win-unpacked/Underleaf.exe
+            files: |
+              dist/*.exe
+              dist/latest*.yml
+              dist/*.blockmap
           - name: macOS
+            artifact: macOS
             os: macos-latest
             script: dist:mac
             app: dist/mac-arm64/Underleaf.app/Contents/MacOS/Underleaf
+            files: |
+              dist/*.dmg
+              dist/*.zip
+              dist/latest*.yml
+              dist/*.blockmap
+          # On an Intel Mac, which also runs the regular Intel build (see the
+          # steps for it below). Not the latest-mac.yml of this build: the
+          # release's is the regular builds', which this one reads as well.
+          # darwin: the macOS its walk-through is told it runs on (12), since
+          # no test machine runs macOS 12 any more.
+          - name: macOS 12 (Intel)
+            artifact: macOS-12
+            os: macos-15-intel
+            script: dist:mac12
+            app: dist/macos12/mac/Underleaf.app/Contents/MacOS/Underleaf
+            darwin: 21.6.0
+            files: |
+              dist/macos12/*.dmg
+              dist/macos12/*.zip
 
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +89,38 @@ jobs:
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: npm run ${{ matrix.script }}
+
+      # The regular build for Intel Macs is made on the Apple-silicon machine
+      # (the macOS job), where it cannot be started. Here an app built the same
+      # way (the same code, Electron and settings, without a disk image) goes
+      # through the walk-through on an Intel Mac, before the build for macOS 12
+      # compiles the code again for its older Electron.
+      - name: Regular app for Intel Macs, to test
+        if: matrix.artifact == 'macOS-12'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm run build
+          node scripts/fetch-tectonic.mjs --platform darwin --arch x64
+          npx electron-builder --mac dir --x64 --publish never -c.mac.identity=null
+
+      - name: End-to-end test of the regular app on an Intel Mac
+        if: matrix.artifact == 'macOS-12'
+        timeout-minutes: 20
+        run: npm run test:e2e
+        env:
+          UNDERLEAF_E2E_APP: dist/mac/Underleaf.app/Contents/MacOS/Underleaf
+          UNDERLEAF_E2E_RUN: regular-intel
+
+      # The writing assistant's API key is encrypted with a key that Electron
+      # keeps in the Keychain, as "Underleaf Safe Storage", and macOS lets only
+      # the app that made that entry use it without asking. The build for
+      # macOS 12, another app to the Keychain, would wait for someone to click
+      # Allow. Deleting the entry is for this machine only, which is thrown away
+      # after the run: on a Mac in use it would make a saved API key unreadable.
+      - name: Remove the regular app's Keychain entry
+        if: matrix.artifact == 'macOS-12'
+        run: security delete-generic-password -s 'Underleaf Safe Storage' > /dev/null || true
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -84,17 +145,11 @@ jobs:
           fi
 
       # Uploaded before the end-to-end tests, so that a build is there to look
-      # at when one of them fails. latest.yml / latest-mac.yml and the
-      # .blockmap files are what "Check for Updates" reads from a release.
+      # at when one of them fails.
       - uses: actions/upload-artifact@v7
         with:
-          name: Underleaf-${{ matrix.name }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
-            dist/latest*.yml
-            dist/*.blockmap
+          name: Underleaf-${{ matrix.artifact }}
+          path: ${{ matrix.files }}
           if-no-files-found: error
 
       # The tests below drive the packaged app the way a user would. The hosted
@@ -103,17 +158,23 @@ jobs:
         if: runner.os == 'Windows'
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
 
+      # Time limits: a walk-through takes a few minutes, and one that waits for
+      # something that never comes (a system prompt, say) would otherwise hold
+      # the machine for hours.
       - name: End-to-end test of the packaged app
+        timeout-minutes: 20
         run: npm run test:e2e
         env:
           UNDERLEAF_E2E_APP: ${{ matrix.app }}
           UNDERLEAF_E2E_RUN: test-engine
+          UNDERLEAF_DARWIN_RELEASE: ${{ matrix.darwin }}
 
       # The same walk-through with the engine that ships inside the app, which
       # downloads TeX packages on its first run. Not for pull requests, so that
       # they do not depend on the package server being reachable.
       - name: End-to-end test with the built-in TeX engine
         if: github.event_name != 'pull_request'
+        timeout-minutes: 20
         run: npm run test:e2e
         env:
           UNDERLEAF_E2E_APP: ${{ matrix.app }}
@@ -144,6 +205,7 @@ jobs:
 
       - name: End-to-end test of the installed app
         if: runner.os == 'Windows'
+        timeout-minutes: 20
         run: npm run test:e2e
         env:
           UNDERLEAF_E2E_APP: ${{ env.UNDERLEAF_INSTALLED_APP }}
@@ -171,7 +233,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-screenshots-${{ matrix.name }}
+          name: e2e-screenshots-${{ matrix.artifact }}
           path: tests/e2e/output
           if-no-files-found: ignore
 
